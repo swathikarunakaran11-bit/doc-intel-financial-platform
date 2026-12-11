@@ -2,9 +2,6 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-import numpy as np
-from sklearn.ensemble import IsolationForest
-from sklearn.preprocessing import StandardScaler
 from sqlalchemy.orm import Session
 
 from backend.app.models.document import DocumentRecord
@@ -30,6 +27,10 @@ class AnomalyDetectionService:
         owner_id: str = "default",
         target_document_id: Optional[str] = None,
     ) -> Dict[str, Any]:
+        import numpy as np
+        from sklearn.ensemble import IsolationForest
+        from sklearn.preprocessing import StandardScaler
+
         docs = (
             db.query(DocumentRecord)
             .filter(DocumentRecord.owner_id == owner_id)

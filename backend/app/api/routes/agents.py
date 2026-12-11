@@ -5,7 +5,6 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from backend.app.agents.workflow import FinancialAgentWorkflow
 from backend.app.core.database import get_db
 from backend.app.core.logging import logger
 from backend.app.core.security import get_current_owner
@@ -34,6 +33,8 @@ def run_agent_workflow(
     db: Session = Depends(get_db),
     owner_id: str = Depends(get_current_owner),
 ):
+    from backend.app.agents.workflow import FinancialAgentWorkflow
+
     try:
         workflow = FinancialAgentWorkflow(db=db)
         return workflow.run(
@@ -58,6 +59,8 @@ def list_agent_runs(
     db: Session = Depends(get_db),
     owner_id: str = Depends(get_current_owner),
 ):
+    from backend.app.agents.workflow import FinancialAgentWorkflow
+
     rows = (
         db.query(AgentRunRecord)
         .filter(AgentRunRecord.owner_id == owner_id)
@@ -80,6 +83,8 @@ def get_agent_run(
     db: Session = Depends(get_db),
     owner_id: str = Depends(get_current_owner),
 ):
+    from backend.app.agents.workflow import FinancialAgentWorkflow
+
     rec = (
         db.query(AgentRunRecord)
         .filter(AgentRunRecord.id == run_id, AgentRunRecord.owner_id == owner_id)
@@ -104,6 +109,8 @@ def review_agent_run(
     db: Session = Depends(get_db),
     owner_id: str = Depends(get_current_owner),
 ):
+    from backend.app.agents.workflow import FinancialAgentWorkflow
+
     try:
         updated = FinancialAgentWorkflow.submit_human_review(
             db=db,

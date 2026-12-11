@@ -4,7 +4,7 @@ services:
   doc-intel-platform:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.full
     container_name: doc-intel-platform
     ports:
       - "8000:8000"

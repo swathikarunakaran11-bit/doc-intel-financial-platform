@@ -1,47 +1,42 @@
-# Production CPU-optimized container for Hugging Face Spaces (Docker) & Render
+# Default production container optimized for Render Free Tier (512 MB RAM)
+# Omits torch/sentence-transformers and uses the built-in hashed-ngram-384d CPU embedder.
+# For full SentenceTransformer (all-MiniLM-L6-v2) deployments on 2 GB+ RAM hosts, use Dockerfile.full.
 FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PORT=8000 \
-    HF_HOME=/app/.cache/huggingface
+    EMBEDDING_MODEL=hashed-ngram-384d \
+    OMP_NUM_THREADS=1 \
+    OPENBLAS_NUM_THREADS=1 \
+    MALLOC_TRIM_THRESHOLD_=100000
 
 WORKDIR /app
 
-# Install minimal system dependencies for OpenCV / RapidOCR / healthcheck
+# Minimal OS libs for OpenCV / RapidOCR / healthcheck
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
     curl \
     libgl1 \
     libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
-# Install CPU-only PyTorch first to avoid ~2.5GB CUDA bloat in cloud containers
-RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch
+# Install slim Python dependencies (fits comfortably under 512 MB RAM)
+COPY requirements-render.txt .
+RUN pip install --no-cache-dir -r requirements-render.txt
 
-# Install Python requirements
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-# Pre-cache lightweight CPU embedding model (all-MiniLM-L6-v2)
-RUN mkdir -p /app/.cache/huggingface && \
-    python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2', device='cpu')"
-
-# Copy application source code & pre-indexed SQLite DB
+# Copy application source & pre-seeded SQLite DB
 COPY backend ./backend
 COPY frontend ./frontend
 COPY scripts ./scripts
 COPY run.py .
-COPY pytest.ini .
 COPY doc_intelligence.db .
 COPY storage ./storage
 
-# Ensure non-root cloud container UIDs (e.g., HF Spaces UID 1000) can write DB & uploads
-RUN chmod -R a+rwX /app/storage /app/doc_intelligence.db /app/.cache
+RUN chmod -R a+rwX /app/storage /app/doc_intelligence.db
 
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
-    CMD curl -f http://localhost:${PORT}/health || exit 1
+    CMD sh -c "curl -f http://localhost:${PORT}/health || exit 1"
 
 CMD ["python", "run.py"]

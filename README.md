@@ -36,8 +36,8 @@ Engineered specifically to run on **CPU-only hardware** (cloud LLM APIs + lightw
 ## ☁️ Cloud Deployment (Render Free Tier)
 
 This repository includes two Docker configurations:
-- **`Dockerfile.render` + `requirements-render.txt`** *(configured in `render.yaml`)*: Slim CPU container omitting `torch`/`sentence-transformers` so the app fits inside **Render Free Tier (512 MB RAM)** using the built-in `hashed-ngram-384d` CPU embedder alongside RapidOCR, Gemini, Isolation Forest, and LangGraph.
-- **`Dockerfile` + `requirements.txt`**: Full container with `all-MiniLM-L6-v2` neural embeddings (recommended for `2 GB+` RAM hosts).
+- **`Dockerfile`** *(also mirrored as `Dockerfile.render`, used by `render.yaml`)*: Slim CPU container omitting `torch`/`sentence-transformers` so the app fits inside **Render Free Tier (512 MB RAM)** using the built-in `hashed-ngram-384d` CPU embedder alongside RapidOCR, Gemini, Isolation Forest, and LangGraph.
+- **`Dockerfile.full` + `requirements.txt`**: Full container with `all-MiniLM-L6-v2` neural embeddings (recommended for `2 GB+` RAM hosts).
 
 ### Deploy / Update on Render
 1. Connect `https://github.com/swathikarunakaran11-bit/doc-intel-financial-platform` on **Render** (`render.yaml` Blueprint or Web Service using **`Dockerfile.render`**).

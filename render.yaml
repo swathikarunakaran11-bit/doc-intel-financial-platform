@@ -2,7 +2,7 @@ services:
   doc-intel-financial-platform:
     type: web
     runtime: docker
-    dockerfilePath: ./Dockerfile.render
+    dockerfilePath: ./Dockerfile
     plan: free
     healthCheckPath: /health
     envVars:
