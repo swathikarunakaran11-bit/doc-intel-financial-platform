@@ -50,6 +50,7 @@ storage/uploads/*.tmp
 # IDE & OS files
 .vscode/
 .idea/
+pyrefly.toml
 *.swp
 *.swo
 *~
@@ -60,6 +61,11 @@ Thumbs.db
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Environment variables
+.env
+.env.*
+!.env.example
 
 # Logs
 *.log

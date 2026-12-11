@@ -3,48 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>DocIntel AI — Financial Document Intelligence & Mathematical Validation</title>
+  <title>DocIntel AI — Financial Document Intelligence & GenAI 2.0 Platform</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/css/styles.css">
   <style>
-    /* Quick sample load pill styles */
-    .sample-pill-container {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      flex-wrap: wrap;
-      margin-top: 1rem;
-      padding-top: 1rem;
-      border-top: 1px dashed var(--border-color);
-    }
-    .sample-label {
-      font-size: 0.78rem;
-      font-weight: 600;
-      color: var(--text-muted);
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-    }
-    .sample-chip {
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid var(--border-color);
-      color: var(--text-main);
-      padding: 0.35rem 0.75rem;
-      border-radius: 9999px;
-      font-size: 0.78rem;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 0.4rem;
-      transition: all 0.2s ease;
-    }
-    .sample-chip:hover {
-      background: var(--accent-primary);
-      border-color: var(--accent-primary);
-      color: #fff;
-      transform: translateY(-1px);
-    }
     .upload-progress-container {
       display: none;
       margin-top: 1rem;
@@ -93,6 +57,110 @@
       border-color: var(--accent-primary);
       color: #fff;
     }
+    .genai-banner {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 1rem;
+      padding: 1rem 1.4rem;
+      border-radius: var(--radius-md);
+      margin-bottom: 1.5rem;
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+    }
+    .genai-banner.warn {
+      border-color: var(--status-warn-border);
+      background: rgba(245, 158, 11, 0.06);
+    }
+    .genai-banner.ready {
+      border-color: var(--status-pass-border);
+      background: rgba(16, 185, 129, 0.06);
+    }
+    .genai-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.5rem;
+      margin-top: 2rem;
+    }
+    @media (max-width: 1024px) {
+      .genai-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .panel-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      padding: 1.5rem;
+      box-shadow: var(--shadow-main);
+    }
+    .panel-title {
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: #fff;
+      margin-bottom: 0.35rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+    .panel-sub {
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      margin-bottom: 1rem;
+    }
+    .chat-box {
+      background: rgba(8, 12, 20, 0.85);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      padding: 1rem;
+      height: 300px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+      margin-bottom: 0.85rem;
+    }
+    .chat-msg {
+      padding: 0.75rem 0.9rem;
+      border-radius: var(--radius-sm);
+      font-size: 0.86rem;
+      line-height: 1.45;
+    }
+    .chat-msg.user {
+      background: rgba(99, 102, 241, 0.16);
+      border: 1px solid rgba(99, 102, 241, 0.35);
+      align-self: flex-end;
+      max-width: 85%;
+    }
+    .chat-msg.assistant {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border-color);
+      align-self: flex-start;
+      max-width: 95%;
+    }
+    .citation-pill {
+      display: inline-block;
+      margin: 0.35rem 0.35rem 0 0;
+      padding: 0.2rem 0.5rem;
+      font-size: 0.72rem;
+      font-family: 'JetBrains Mono', monospace;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      color: #7dd3fc;
+      border-radius: 4px;
+    }
+    .result-box {
+      margin-top: 1rem;
+      padding: 1rem;
+      background: rgba(8, 12, 20, 0.8);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      font-size: 0.84rem;
+      max-height: 360px;
+      overflow-y: auto;
+    }
     .spinner {
       display: inline-block;
       width: 14px;
@@ -121,22 +189,13 @@
           <polyline points="10 9 9 9 8 9"></polyline>
         </svg>
       </div>
-      <span>DocIntel AI <span style="font-size: 0.75rem; font-weight: normal; color: var(--accent-primary); border: 1px solid var(--border-highlight); padding: 0.15rem 0.5rem; border-radius: 9999px; margin-left: 0.4rem;">v{{ version }}</span></span>
+      <span>DocIntel AI <span style="font-size: 0.75rem; font-weight: normal; color: var(--accent-primary); border: 1px solid var(--border-highlight); padding: 0.15rem 0.5rem; border-radius: 9999px; margin-left: 0.4rem;">GenAI v{{ version }}</span></span>
     </div>
 
     <div class="nav-links">
-      <a href="/" class="nav-link" style="color: #fff;">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
-        Dashboard
-      </a>
-      <a href="/docs" target="_blank" class="nav-link">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
-        API Docs (Swagger)
-      </a>
-      <a href="/redoc" target="_blank" class="nav-link">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
-        ReDoc
-      </a>
+      <a href="/" class="nav-link" style="color: #fff;">Dashboard</a>
+      <a href="/docs" target="_blank" class="nav-link">API Docs (Swagger)</a>
+      <a href="/redoc" target="_blank" class="nav-link">ReDoc</a>
       <div class="badge-health" id="healthBadge" title="Backend service and database connectivity status">
         <span class="pulse-dot"></span>
         <span id="healthText">Service Operational</span>
@@ -144,8 +203,32 @@
     </div>
   </nav>
 
-  <!-- Main Dashboard Container -->
   <main class="container">
+
+    <!-- GenAI & RAG Configuration Banner -->
+    <div class="genai-banner {% if llm_status and llm_status.configured %}ready{% else %}warn{% endif %}" id="genaiBanner">
+      <div>
+        <div style="font-weight: 700; font-size: 0.92rem; color: #fff;">
+          {% if llm_status and llm_status.configured %}
+            ✓ Cloud GenAI Connected: {{ llm_status.provider | upper }} ({{ llm_status.model }})
+          {% else %}
+            ⚠️ Cloud LLM API Credentials Not Configured
+          {% endif %}
+        </div>
+        <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.2rem;">
+          {% if llm_status and llm_status.configured %}
+            RAG Embeddings: <code>{{ llm_status.embedding_model }}</code> • Indexed Chunks: <strong id="indexedChunkCount">{{ indexed_chunks }}</strong>
+          {% else %}
+            {{ llm_status.setup_message if llm_status else 'Set GEMINI_API_KEY, OPENAI_API_KEY, GROQ_API_KEY, or ANTHROPIC_API_KEY in .env.' }}
+            (Deterministic OCR, Financial Math, RAG Retrieval &amp; Isolation Forest ML remain active.)
+          {% endif %}
+        </div>
+      </div>
+      <div style="display: flex; gap: 0.5rem; align-items: center;">
+        <span class="badge-type">CPU Embeddings: {{ llm_status.embedding_model if llm_status else 'all-MiniLM-L6-v2' }}</span>
+        <span class="badge-type">Chunks: {{ indexed_chunks }}</span>
+      </div>
+    </div>
 
     <!-- KPI Metrics Grid -->
     <div class="metrics-grid">
@@ -155,7 +238,7 @@
           {{ total }}
           <span style="font-size: 0.9rem; font-weight: 500; color: var(--accent-primary);">Records</span>
         </div>
-        <div class="metric-sub">Processed with OCR & multi-period extraction</div>
+        <div class="metric-sub">Processed with OCR &amp; RAG indexing</div>
       </div>
 
       <div class="metric-card">
@@ -173,16 +256,16 @@
             100%
           {% endif %}
         </div>
-        <div class="metric-sub">Reconciled with 0 mathematical variance</div>
+        <div class="metric-sub">Deterministic invariant reconciliation</div>
       </div>
 
       <div class="metric-card">
-        <div class="metric-title">Mathematical Checks</div>
+        <div class="metric-title">Agent &amp; ML Engines</div>
         <div class="metric-val" style="color: #60a5fa;">
-          100%
-          <span style="font-size: 0.9rem; font-weight: 500; color: var(--text-muted);">Deterministic</span>
+          LangGraph
+          <span style="font-size: 0.85rem; font-weight: 500; color: var(--text-muted);">+ IsolationForest</span>
         </div>
-        <div class="metric-sub">Line items, Assets = Liab + Equity, Net Cash</div>
+        <div class="metric-sub">7-agent stateful audit + outlier detection</div>
       </div>
 
       <div class="metric-card">
@@ -198,7 +281,7 @@
           {% if conf_sum.count > 0 %}
             {{ ((conf_sum.total / conf_sum.count) * 100) | round(1) }}%
           {% else %}
-            96.4%
+            0.0%
           {% endif %}
         </div>
         <div class="metric-sub">Calibrated confidence with citation evidence</div>
@@ -210,7 +293,7 @@
       <div class="upload-header">
         <h2 class="upload-title">Ingest Financial Document</h2>
         <p class="upload-subtitle">
-          Upload financial statements or invoices in PDF, JPG, or PNG format (max 3 pages). The platform performs OCR, structured extraction with citation evidence, and executes multi-period mathematical reconciliation checks.
+          Upload financial statements or invoices in PDF, JPG, or PNG format (max 3 pages). The platform performs OCR, structured extraction, mathematical validation, and RAG vector indexing.
         </p>
       </div>
 
@@ -221,7 +304,7 @@
             <select id="documentTypeSelect" name="document_type" class="form-select" required>
               <option value="invoice">Invoice (Accounts Payable / Billing)</option>
               <option value="balance_sheet">Balance Sheet (Financial Position)</option>
-              <option value="profit_and_loss">Profit & Loss / Income Statement</option>
+              <option value="profit_and_loss">Profit &amp; Loss / Income Statement</option>
               <option value="cash_flow_statement">Cash Flow Statement (Operating, Investing, Financing)</option>
             </select>
           </div>
@@ -231,14 +314,14 @@
             <div id="dropzone" class="dropzone">
               <input type="file" id="fileInput" name="file" accept=".pdf,.png,.jpg,.jpeg" style="display: none;" required />
               <div class="dropzone-icon">
-                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                   <polyline points="17 8 12 3 7 8"></polyline>
                   <line x1="12" y1="3" x2="12" y2="15"></line>
                 </svg>
               </div>
-              <div class="dropzone-text" id="dropzoneText">Click or Drag & Drop financial document here</div>
-              <div class="dropzone-hint">Supports PDF documents and high-resolution invoice images up to 15MB</div>
+              <div class="dropzone-text" id="dropzoneText">Click or Drag &amp; Drop financial document here</div>
+              <div class="dropzone-hint">Supports PDF documents and invoice images up to 15MB</div>
               <div id="selectedFileInfo" class="selected-file-info" style="display: none;"></div>
             </div>
           </div>
@@ -246,22 +329,16 @@
 
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
           <div style="font-size: 0.8rem; color: var(--text-faint);">
-            ⚡ Automated pipeline: Input validation → Layout & OCR Parsing → Financial Math Validation → SQLite Persistence
+            Pipeline: Input Validation → RapidOCR → Financial Math → RAG Chunking &amp; CPU Embeddings → SQLite
           </div>
           <button type="submit" id="submitBtn" class="btn-primary" disabled>
-            <span id="btnIcon">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <polygon points="5 3 19 12 5 21 5 3"></polygon>
-              </svg>
-            </span>
-            <span id="btnText">Process & Validate Document</span>
+            <span id="btnText">Process, Validate &amp; Index Document</span>
           </button>
         </div>
 
-        <!-- Live Progress Feedback -->
         <div id="uploadProgress" class="upload-progress-container">
           <div style="display: flex; justify-content: space-between; font-size: 0.85rem; font-weight: 600;">
-            <span id="progressStep">Extracting text & validating equations...</span>
+            <span id="progressStep">Extracting text &amp; validating equations...</span>
             <span id="progressPercent">Processing</span>
           </div>
           <div class="upload-progress-bar">
@@ -271,23 +348,25 @@
       </form>
     </div>
 
-    <!-- Audited Document Registry Table -->
+    <!-- Audited Document Registry Table + Multi-Doc Selection -->
     <div class="section-header">
       <div>
-        <h2 class="section-title">Document Inventory & Validation Logs</h2>
+        <h2 class="section-title">Document Inventory &amp; Validation Logs</h2>
         <p style="color: var(--text-muted); font-size: 0.85rem; margin-top: 0.2rem;">
-          Historical audit ledger of analyzed documents and mathematical reconciliation results.
+          Select 2+ documents using checkboxes to run deterministic multi-document comparison or scoped RAG Q&amp;A.
         </p>
       </div>
 
-      <div class="filter-bar">
+      <div class="filter-bar" style="flex-wrap: wrap;">
         <button class="badge-filter-btn active" data-filter="all">All</button>
         <button class="badge-filter-btn" data-filter="invoice">Invoices</button>
         <button class="badge-filter-btn" data-filter="balance_sheet">Balance Sheets</button>
-        <button class="badge-filter-btn" data-filter="profit_and_loss">P&L</button>
+        <button class="badge-filter-btn" data-filter="profit_and_loss">P&amp;L</button>
         <button class="badge-filter-btn" data-filter="cash_flow_statement">Cash Flow</button>
-        
-        <input type="text" id="tableSearch" class="search-input" placeholder="🔍 Search document name..." />
+        <input type="text" id="tableSearch" class="search-input" placeholder="Search document name..." />
+        <button type="button" id="compareSelectedBtn" class="btn-sm" style="background: rgba(99, 102, 241, 0.2); border-color: var(--accent-primary);">
+          Compare Selected (<span id="selectedCount">0</span>)
+        </button>
       </div>
     </div>
 
@@ -295,33 +374,31 @@
       <table class="data-table" id="documentsTable">
         <thead>
           <tr>
+            <th style="width: 36px;"><input type="checkbox" id="selectAllDocs" title="Select visible documents" /></th>
             <th>Document Name</th>
             <th>Type</th>
-            <th>Pages & Format</th>
+            <th>Pages &amp; Format</th>
             <th>Confidence</th>
-            <th>Validation Status</th>
-            <th>Processing Speed</th>
+            <th>Status / ML / Agent</th>
+            <th>Speed</th>
             <th style="text-align: right;">Action</th>
           </tr>
         </thead>
         <tbody id="documentsTableBody">
           {% if documents and documents|length > 0 %}
             {% for doc in documents %}
-              <tr class="doc-row" data-type="{{ doc.document_type }}" data-name="{{ doc.document_name | lower }}">
+              <tr class="doc-row" data-id="{{ doc.id }}" data-type="{{ doc.document_type }}" data-name="{{ doc.document_name | lower }}">
+                <td>
+                  <input type="checkbox" class="doc-select-cb" value="{{ doc.id }}" data-doc-name="{{ doc.document_name }}" />
+                </td>
                 <td style="font-weight: 600; color: #fff;">
-                  <div style="display: flex; align-items: center; gap: 0.5rem;">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--accent-primary); flex-shrink: 0;">
-                      <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path>
-                      <polyline points="13 2 13 9 20 9"></polyline>
-                    </svg>
-                    <span title="{{ doc.document_name }}">{{ doc.document_name }}</span>
-                  </div>
+                  <span title="{{ doc.document_name }}">{{ doc.document_name }}</span>
                 </td>
                 <td>
                   <span class="badge-type">
                     {% if doc.document_type == 'invoice' %}Invoice
                     {% elif doc.document_type == 'balance_sheet' %}Balance Sheet
-                    {% elif doc.document_type == 'profit_and_loss' %}Profit & Loss
+                    {% elif doc.document_type == 'profit_and_loss' %}Profit &amp; Loss
                     {% elif doc.document_type == 'cash_flow_statement' %}Cash Flow
                     {% else %}{{ doc.document_type }}
                     {% endif %}
@@ -340,33 +417,38 @@
                   </div>
                 </td>
                 <td>
-                  <span class="badge-status {% if doc.processing_status == 'PASS' %}pass{% else %}fail{% endif %}">
-                    {% if doc.processing_status == 'PASS' %}
-                      ✓ PASS
-                    {% else %}
-                      ✗ FAILED
+                  <div style="display: flex; gap: 0.35rem; flex-wrap: wrap;">
+                    <span class="badge-status {% if doc.processing_status == 'PASS' %}pass{% else %}fail{% endif %}">
+                      {{ doc.processing_status }}
+                    </span>
+                    {% if doc.anomaly_risk == 'outlier' %}
+                      <span class="badge-status fail" title="Isolation Forest outlier">ML Outlier</span>
+                    {% elif doc.anomaly_risk == 'elevated' %}
+                      <span class="badge-status na" style="color: #fbbf24;" title="Elevated statistical score">ML Elevated</span>
                     {% endif %}
-                  </span>
+                    {% if doc.agent_status %}
+                      <span class="badge-type">{{ doc.agent_status }}</span>
+                    {% endif %}
+                  </div>
                 </td>
                 <td style="color: var(--text-faint); font-family: 'JetBrains Mono', monospace; font-size: 0.8rem;">
                   {% if doc.processing_time_ms %}{{ doc.processing_time_ms }} ms{% else %}&lt; 50 ms{% endif %}
                 </td>
                 <td style="text-align: right;">
-                  <a href="/view/{{ doc.document_name }}" class="btn-sm" title="Inspect extracted fields & validation evidence">
+                  <a href="/view/{{ doc.document_name }}" class="btn-sm" title="Inspect extracted fields, GenAI summary &amp; Q&amp;A">
                     <span>Inspect Results</span>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
                   </a>
                 </td>
               </tr>
             {% endfor %}
           {% else %}
             <tr id="emptyTableRow">
-              <td colspan="7">
+              <td colspan="8">
                 <div class="table-empty">
                   <div class="table-empty-icon">📂</div>
                   <div style="font-weight: 600; font-size: 1.1rem; color: #fff; margin-bottom: 0.25rem;">No documents processed yet</div>
                   <p style="font-size: 0.85rem; max-width: 450px; margin: 0 auto 1.25rem;">
-                    Upload an invoice or financial statement from the dataset above to immediately view extraction tables, OCR citation evidence, and mathematical calculation audits.
+                    Upload an invoice or financial statement above to run OCR, deterministic math validation, and RAG indexing.
                   </p>
                 </div>
               </td>
@@ -376,12 +458,65 @@
       </table>
     </div>
 
+    <!-- Multi-Document Comparison Output -->
+    <div id="comparisonPanel" class="panel-card" style="display: none; margin-top: 1.5rem;">
+      <div class="panel-title">
+        <span>Multi-Document Financial Comparison</span>
+        <button type="button" id="closeComparisonBtn" class="btn-sm">Close</button>
+      </div>
+      <div class="panel-sub">Deterministic Python numerical deltas with optional LLM narrative explanation.</div>
+      <div id="comparisonResult"></div>
+    </div>
+
+    <!-- GenAI 2.0 Interactive Modules Grid -->
+    <div class="genai-grid">
+
+      <!-- Document Q&A Chatbot (RAG) -->
+      <div class="panel-card">
+        <div class="panel-title">
+          <span>Document Q&amp;A Chatbot (RAG)</span>
+          <span class="badge-type" id="qaScopeBadge">Scope: All Documents</span>
+        </div>
+        <div class="panel-sub">
+          Ask natural-language questions grounded in retrieved OCR/text chunks with page citations. Check rows above to scope to specific documents.
+        </div>
+
+        <div class="chat-box" id="qaChatBox">
+          <div class="chat-msg assistant">
+            Ask a question such as: <em>"What is the total revenue or total assets?"</em>, <em>"Which financial fields are missing?"</em>, or <em>"Explain the company's financial position."</em>
+          </div>
+        </div>
+
+        <form id="qaForm" style="display: flex; gap: 0.5rem;">
+          <input type="text" id="qaInput" class="form-input" style="flex: 1;" placeholder="Ask a question about uploaded financial documents..." required />
+          <button type="submit" id="qaSendBtn" class="btn-primary" style="padding: 0.65rem 1.15rem;">Ask RAG</button>
+        </form>
+      </div>
+
+      <!-- ML Anomaly Detection & LangGraph Agent Workflow -->
+      <div class="panel-card">
+        <div class="panel-title">
+          <span>Agentic AI (LangGraph) &amp; ML Anomaly Scan</span>
+          <button type="button" id="runAnomalyScanBtn" class="btn-sm">Run Isolation Forest Scan</button>
+        </div>
+        <div class="panel-sub">
+          Runs Supervisor → Document Processing → Extraction → Validation → Isolation Forest → Financial Analysis → Reporting.
+        </div>
+
+        <form id="agentForm" style="display: flex; gap: 0.5rem; margin-bottom: 0.75rem;">
+          <input type="text" id="agentRequestInput" class="form-input" style="flex: 1;" value="Audit selected or recent financial documents for discrepancies, ratios, and statistical outliers." required />
+          <button type="submit" id="runAgentBtn" class="btn-primary" style="padding: 0.65rem 1.1rem;">Run Agent</button>
+        </form>
+
+        <div id="agentAndMlResult" class="result-box" style="display: none;"></div>
+      </div>
+
+    </div>
+
   </main>
 
-  <!-- Toast Notification Container -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <!-- Client Script for Interactive Handling -->
   <script>
     document.addEventListener('DOMContentLoaded', () => {
       const dropzone = document.getElementById('dropzone');
@@ -397,18 +532,14 @@
       const tableSearch = document.getElementById('tableSearch');
       const filterBtns = document.querySelectorAll('.badge-filter-btn');
 
-      // Health Check Poller
+      // Health Check
       fetch('/health')
         .then(r => r.json())
         .then(data => {
-          const badge = document.getElementById('healthBadge');
           const text = document.getElementById('healthText');
           if (data.status === 'healthy') {
             text.textContent = 'System Operational (DB Connected)';
           } else {
-            badge.style.background = 'rgba(239, 68, 68, 0.15)';
-            badge.style.borderColor = 'rgba(239, 68, 68, 0.3)';
-            text.style.color = '#f87171';
             text.textContent = 'Status: ' + data.status;
           }
         })
@@ -416,144 +547,84 @@
           document.getElementById('healthText').textContent = 'Backend Offline';
         });
 
-      // Drag & Drop Setup
+      // Drag & Drop Upload
       dropzone.addEventListener('click', () => fileInput.click());
-
-      ['dragenter', 'dragover'].forEach(eventName => {
-        dropzone.addEventListener(eventName, (e) => {
-          e.preventDefault();
-          dropzone.classList.add('dragover');
-        });
+      ['dragenter', 'dragover'].forEach(ev => {
+        dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.add('dragover'); });
       });
-
-      ['dragleave', 'drop'].forEach(eventName => {
-        dropzone.addEventListener(eventName, (e) => {
-          e.preventDefault();
-          dropzone.classList.remove('dragover');
-        });
+      ['dragleave', 'drop'].forEach(ev => {
+        dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.remove('dragover'); });
       });
-
       dropzone.addEventListener('drop', (e) => {
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
           fileInput.files = e.dataTransfer.files;
           handleFileSelected(fileInput.files[0]);
         }
       });
-
       fileInput.addEventListener('change', () => {
-        if (fileInput.files && fileInput.files.length > 0) {
-          handleFileSelected(fileInput.files[0]);
-        }
+        if (fileInput.files && fileInput.files.length > 0) handleFileSelected(fileInput.files[0]);
       });
 
       function handleFileSelected(file) {
         if (!file) return;
-        
-        // Auto-detect doc type from filename hint if appropriate
         const nameLower = file.name.toLowerCase();
-        if (nameLower.includes('balance') || nameLower.includes('bs_')) {
-          docTypeSelect.value = 'balance_sheet';
-        } else if (nameLower.includes('profit') || nameLower.includes('pnl') || nameLower.includes('loss') || nameLower.includes('income')) {
-          docTypeSelect.value = 'profit_and_loss';
-        } else if (nameLower.includes('cash') || nameLower.includes('cf_')) {
-          docTypeSelect.value = 'cash_flow_statement';
-        } else if (nameLower.includes('inv') || nameLower.includes('bill') || file.type.startsWith('image/')) {
-          docTypeSelect.value = 'invoice';
-        }
+        if (nameLower.includes('balance') || nameLower.includes('bs_')) docTypeSelect.value = 'balance_sheet';
+        else if (nameLower.includes('profit') || nameLower.includes('pnl') || nameLower.includes('loss') || nameLower.includes('income')) docTypeSelect.value = 'profit_and_loss';
+        else if (nameLower.includes('cash') || nameLower.includes('cf_')) docTypeSelect.value = 'cash_flow_statement';
+        else if (nameLower.includes('inv') || nameLower.includes('bill') || file.type.startsWith('image/')) docTypeSelect.value = 'invoice';
 
         const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
         dropzoneText.textContent = `Selected: ${file.name}`;
         selectedFileInfo.style.display = 'flex';
-        selectedFileInfo.innerHTML = `
-          <span>✓ Ready to process: <strong>${file.name}</strong> (${sizeMb} MB)</span>
-        `;
+        selectedFileInfo.innerHTML = `<span>✓ Ready: <strong>${escapeHtml(file.name)}</strong> (${sizeMb} MB)</span>`;
         submitBtn.disabled = false;
       }
 
-      // Handle Upload Submission
       uploadForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         const file = fileInput.files[0];
-        if (!file) {
-          showToast('Please select a file to process.', true);
-          return;
-        }
+        if (!file) { showToast('Please select a file.', true); return; }
 
         const formData = new FormData();
         formData.append('file', file);
         formData.append('document_type', docTypeSelect.value);
 
-        // UI Loading State
         submitBtn.disabled = true;
         uploadProgress.style.display = 'block';
-        progressFill.style.width = '35%';
-        progressStep.textContent = 'Ingesting document & extracting text...';
+        progressFill.style.width = '40%';
+        progressStep.textContent = 'Running OCR, extraction, math validation & RAG indexing...';
 
         try {
-          // Progress simulation
-          setTimeout(() => {
-            progressFill.style.width = '75%';
-            progressStep.textContent = 'Running OCR, layout parsing & financial reconciliation math...';
-          }, 400);
-
-          const res = await fetch('/api/v1/documents/process', {
-            method: 'POST',
-            body: formData
-          });
-
+          const res = await fetch('/api/v1/documents/process', { method: 'POST', body: formData });
+          const data = await res.json();
           if (!res.ok) {
-            let errDetail = `Server returned HTTP ${res.status}`;
-            try {
-              const errData = await res.json();
-              if (errData && errData.error && errData.error.message) errDetail = errData.error.message;
-            } catch (_) {}
-            showToast(errDetail, true);
+            showToast((data.error && data.error.message) || `HTTP ${res.status}`, true);
             uploadProgress.style.display = 'none';
             submitBtn.disabled = false;
             return;
           }
-
-          const data = await res.json();
           progressFill.style.width = '100%';
-
-          showToast(`Successfully processed "${file.name}" with status ${data.processing_status}!`);
-          
-          // Redirect immediately to detailed result inspector
-          setTimeout(() => {
-            window.location.href = `/view/${encodeURIComponent(data.document_name)}`;
-          }, 700);
-
+          showToast(`Processed "${file.name}" (${data.processing_status})`);
+          setTimeout(() => { window.location.href = `/view/${encodeURIComponent(data.document_name)}`; }, 600);
         } catch (err) {
-          showToast(`Network or server error: ${err.message}`, true);
+          showToast(`Network error: ${err.message}`, true);
           uploadProgress.style.display = 'none';
           submitBtn.disabled = false;
         }
       });
 
-      // Filter and Search Logic
+      // Filtering & Multi-Select Checkboxes
       let currentFilter = 'all';
-
       function applyFilterAndSearch() {
         const query = tableSearch.value.toLowerCase().trim();
-        const rows = document.querySelectorAll('.doc-row');
-        let visibleCount = 0;
-
-        rows.forEach(row => {
+        document.querySelectorAll('.doc-row').forEach(row => {
           const rowType = row.getAttribute('data-type');
           const rowName = row.getAttribute('data-name');
-
           const matchesFilter = (currentFilter === 'all' || rowType === currentFilter);
           const matchesQuery = (!query || rowName.includes(query) || rowType.includes(query));
-
-          if (matchesFilter && matchesQuery) {
-            row.style.display = '';
-            visibleCount++;
-          } else {
-            row.style.display = 'none';
-          }
+          row.style.display = (matchesFilter && matchesQuery) ? '' : 'none';
         });
       }
-
       filterBtns.forEach(btn => {
         btn.addEventListener('click', () => {
           filterBtns.forEach(b => b.classList.remove('active'));
@@ -562,19 +633,274 @@
           applyFilterAndSearch();
         });
       });
+      if (tableSearch) tableSearch.addEventListener('input', applyFilterAndSearch);
 
-      if (tableSearch) {
-        tableSearch.addEventListener('input', applyFilterAndSearch);
+      const checkboxes = document.querySelectorAll('.doc-select-cb');
+      const selectAll = document.getElementById('selectAllDocs');
+      const selectedCountEl = document.getElementById('selectedCount');
+      const qaScopeBadge = document.getElementById('qaScopeBadge');
+
+      function getSelectedDocIds() {
+        return Array.from(document.querySelectorAll('.doc-select-cb:checked')).map(cb => cb.value);
+      }
+      function updateSelectedUI() {
+        const ids = getSelectedDocIds();
+        selectedCountEl.textContent = String(ids.length);
+        qaScopeBadge.textContent = ids.length > 0 ? `Scope: ${ids.length} Selected` : 'Scope: All Documents';
+      }
+      checkboxes.forEach(cb => cb.addEventListener('change', updateSelectedUI));
+      if (selectAll) {
+        selectAll.addEventListener('change', () => {
+          document.querySelectorAll('.doc-row').forEach(row => {
+            if (row.style.display !== 'none') {
+              const cb = row.querySelector('.doc-select-cb');
+              if (cb) cb.checked = selectAll.checked;
+            }
+          });
+          updateSelectedUI();
+        });
       }
 
-      // Toast Notification Helper
+      // Multi-Document Comparison
+      const compareBtn = document.getElementById('compareSelectedBtn');
+      const comparisonPanel = document.getElementById('comparisonPanel');
+      const comparisonResult = document.getElementById('comparisonResult');
+      document.getElementById('closeComparisonBtn').addEventListener('click', () => {
+        comparisonPanel.style.display = 'none';
+      });
+
+      compareBtn.addEventListener('click', async () => {
+        const ids = getSelectedDocIds();
+        if (ids.length < 2) {
+          showToast('Select at least 2 documents to compare.', true);
+          return;
+        }
+        comparisonPanel.style.display = 'block';
+        comparisonResult.innerHTML = '<div style="color: var(--text-muted);"><span class="spinner"></span> Running deterministic comparison &amp; GenAI explanation...</div>';
+
+        try {
+          const res = await fetch('/api/v1/documents/compare', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ document_ids: ids, include_llm_explanation: true })
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            comparisonResult.innerHTML = `<div style="color:#f87171;">${escapeHtml((data.error && data.error.message) || 'Comparison failed')}</div>`;
+            return;
+          }
+          renderComparison(data);
+        } catch (err) {
+          comparisonResult.innerHTML = `<div style="color:#f87171;">Error: ${escapeHtml(err.message)}</div>`;
+        }
+      });
+
+      function renderComparison(data) {
+        const det = data.deterministic_comparison || {};
+        const rows = det.metric_comparisons || [];
+        const docNames = (data.documents || []).map(d => d.document_name);
+
+        let html = `<div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Metric</th>`;
+        docNames.forEach(n => { html += `<th style="text-align:right;">${escapeHtml(n)}</th>`; });
+        html += `<th style="text-align:right;">Diff (Last - First)</th><th style="text-align:right;">% Change</th></tr></thead><tbody>`;
+
+        if (rows.length === 0) {
+          html += `<tr><td colspan="${docNames.length + 3}" style="color:var(--text-muted);">No overlapping numeric metrics detected across selected documents.</td></tr>`;
+        } else {
+          rows.forEach(r => {
+            html += `<tr><td style="font-weight:600;color:#fff;">${escapeHtml(r.metric)}</td>`;
+            docNames.forEach(n => {
+              const v = r.values_by_document[n];
+              html += `<td style="text-align:right;font-family:'JetBrains Mono',monospace;">${v !== null && v !== undefined ? Number(v).toLocaleString() : '-'}</td>`;
+            });
+            html += `<td style="text-align:right;font-family:'JetBrains Mono',monospace;">${r.absolute_difference !== null ? Number(r.absolute_difference).toLocaleString() : '-'}</td>`;
+            html += `<td style="text-align:right;font-family:'JetBrains Mono',monospace;">${r.percent_change !== null ? r.percent_change + '%' : '-'}</td></tr>`;
+          });
+        }
+        html += `</tbody></table></div>`;
+
+        if (data.llm_explanation) {
+          html += `<div style="margin-top:1rem;padding:1rem;background:rgba(99,102,241,0.08);border:1px solid var(--border-highlight);border-radius:6px;">
+            <div style="font-weight:700;color:#fff;margin-bottom:0.35rem;">GenAI Comparison Narrative (${escapeHtml(data.llm_explanation.provider)} / ${escapeHtml(data.llm_explanation.model)})</div>
+            <p style="font-size:0.86rem;margin-bottom:0.5rem;">${escapeHtml(data.llm_explanation.narrative_summary)}</p>
+            <ul style="padding-left:1.25rem;font-size:0.82rem;color:var(--text-muted);">${(data.llm_explanation.key_changes || []).map(c => `<li>${escapeHtml(c)}</li>`).join('')}</ul>
+          </div>`;
+        } else if (data.llm_setup_message) {
+          html += `<div style="margin-top:0.85rem;padding:0.75rem;background:rgba(245,158,11,0.08);border:1px solid var(--status-warn-border);border-radius:6px;font-size:0.82rem;color:#fbbf24;">
+            <strong>LLM Narrative Unavailable:</strong> ${escapeHtml(data.llm_setup_message)}
+          </div>`;
+        }
+        comparisonResult.innerHTML = html;
+      }
+
+      // Document Q&A (RAG)
+      const qaForm = document.getElementById('qaForm');
+      const qaInput = document.getElementById('qaInput');
+      const qaChatBox = document.getElementById('qaChatBox');
+      const qaSendBtn = document.getElementById('qaSendBtn');
+
+      qaForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const q = qaInput.value.trim();
+        if (!q) return;
+        const selectedIds = getSelectedDocIds();
+        appendChatMsg('user', q);
+        qaInput.value = '';
+        qaSendBtn.disabled = true;
+        const loadingEl = appendChatMsg('assistant', 'Retrieving relevant chunks and generating grounded answer...');
+
+        try {
+          const res = await fetch('/api/v1/qa/ask', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              question: q,
+              document_ids: selectedIds.length > 0 ? selectedIds : null,
+              session_id: 'dashboard_main'
+            })
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            loadingEl.innerHTML = `<span style="color:#fbbf24;"><strong>Setup / API Notice:</strong> ${escapeHtml((data.error && data.error.message) || 'Q&A request failed')}</span>`;
+          } else {
+            let html = `<div>${escapeHtml(data.answer)}</div>`;
+            if (data.sources && data.sources.length > 0) {
+              html += `<div style="margin-top:0.45rem;">` + data.sources.map(s =>
+                `<span class="citation-pill" title="${escapeHtml(s.excerpt || '')}">${escapeHtml(s.document_name)} p.${s.page_number} (score ${s.score})</span>`
+              ).join('') + `</div>`;
+            }
+            loadingEl.innerHTML = html;
+          }
+        } catch (err) {
+          loadingEl.innerHTML = `<span style="color:#f87171;">Network error: ${escapeHtml(err.message)}</span>`;
+        } finally {
+          qaSendBtn.disabled = false;
+          qaChatBox.scrollTop = qaChatBox.scrollHeight;
+        }
+      });
+
+      function appendChatMsg(role, text) {
+        const div = document.createElement('div');
+        div.className = `chat-msg ${role}`;
+        div.textContent = text;
+        qaChatBox.appendChild(div);
+        qaChatBox.scrollTop = qaChatBox.scrollHeight;
+        return div;
+      }
+
+      // ML Anomaly Scan
+      const runAnomalyBtn = document.getElementById('runAnomalyScanBtn');
+      const agentAndMlResult = document.getElementById('agentAndMlResult');
+      runAnomalyBtn.addEventListener('click', async () => {
+        agentAndMlResult.style.display = 'block';
+        agentAndMlResult.innerHTML = '<span class="spinner"></span> Running Scikit-learn Isolation Forest across documents...';
+        try {
+          const res = await fetch('/api/v1/ml/anomalies/scan', { method: 'POST' });
+          const data = await res.json();
+          if (data.status === 'insufficient_data') {
+            agentAndMlResult.innerHTML = `<div style="color:#fbbf24;"><strong>Insufficient Data:</strong> ${escapeHtml(data.message)}</div><div style="font-size:0.78rem;color:var(--text-muted);margin-top:0.35rem;">${escapeHtml(data.disclaimer)}</div>`;
+            return;
+          }
+          const rows = (data.results || []).map(r =>
+            `<tr><td>${escapeHtml(r.document_name)}</td><td>${r.anomaly_score}</td><td><span class="badge-status ${r.is_anomaly ? 'fail' : 'pass'}">${escapeHtml(r.risk_level)}</span></td></tr>`
+          ).join('');
+          agentAndMlResult.innerHTML = `
+            <div style="font-weight:700;color:#fff;margin-bottom:0.35rem;">Isolation Forest Scan (${data.sample_count} docs, ${data.anomaly_count} outliers flagged)</div>
+            <div style="font-size:0.76rem;color:#fbbf24;margin-bottom:0.5rem;">${escapeHtml(data.disclaimer)}</div>
+            <table class="data-table"><thead><tr><th>Document</th><th>Outlier Score</th><th>Risk</th></tr></thead><tbody>${rows}</tbody></table>
+          `;
+        } catch (err) {
+          agentAndMlResult.innerHTML = `<span style="color:#f87171;">Error: ${escapeHtml(err.message)}</span>`;
+        }
+      });
+
+      // LangGraph Multi-Agent Workflow
+      const agentForm = document.getElementById('agentForm');
+      const agentInput = document.getElementById('agentRequestInput');
+      const runAgentBtn = document.getElementById('runAgentBtn');
+
+      agentForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const selectedIds = getSelectedDocIds();
+        agentAndMlResult.style.display = 'block';
+        agentAndMlResult.innerHTML = '<span class="spinner"></span> Executing LangGraph 7-agent workflow...';
+        runAgentBtn.disabled = true;
+
+        try {
+          const res = await fetch('/api/v1/agents/analyze', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              request_text: agentInput.value.trim(),
+              document_ids: selectedIds.length > 0 ? selectedIds : []
+            })
+          });
+          const data = await res.json();
+          renderAgentRun(data);
+        } catch (err) {
+          agentAndMlResult.innerHTML = `<span style="color:#f87171;">Error: ${escapeHtml(err.message)}</span>`;
+        } finally {
+          runAgentBtn.disabled = false;
+        }
+      });
+
+      function renderAgentRun(data) {
+        const rep = data.report || {};
+        const fin = rep.financial_analysis || {};
+        const logs = (data.logs || []).map(l => `<code>${escapeHtml(JSON.stringify(l))}</code>`).join('<br>');
+        let reviewHtml = '';
+        if (data.human_review_required && data.human_review_status === 'PENDING') {
+          reviewHtml = `
+            <div style="margin-top:0.75rem;padding:0.75rem;background:rgba(245,158,11,0.1);border:1px solid var(--status-warn-border);border-radius:6px;">
+              <div style="font-weight:700;color:#fbbf24;margin-bottom:0.35rem;">Human-in-the-Loop Review Required</div>
+              <ul style="padding-left:1.2rem;font-size:0.78rem;margin-bottom:0.5rem;">${(rep.human_review_reasons || []).map(r => `<li>${escapeHtml(r)}</li>`).join('')}</ul>
+              <button type="button" class="btn-sm" onclick="submitAgentReview('${data.run_id}', 'APPROVED')" style="background:rgba(16,185,129,0.2);border-color:#34d399;">Approve Audit</button>
+              <button type="button" class="btn-sm" onclick="submitAgentReview('${data.run_id}', 'REJECTED')" style="background:rgba(239,68,68,0.2);border-color:#f87171;">Flag / Reject</button>
+            </div>`;
+        }
+        agentAndMlResult.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.5rem;">
+            <strong>Agent Run: ${escapeHtml(data.status)}</strong>
+            <span class="badge-type">HITL: ${escapeHtml(data.human_review_status)}</span>
+          </div>
+          <p style="margin-bottom:0.5rem;">${escapeHtml(fin.analysis_summary || '')}</p>
+          ${reviewHtml}
+          <details style="margin-top:0.65rem;">
+            <summary style="cursor:pointer;color:var(--text-muted);font-size:0.78rem;">View LangGraph Execution Trace (${(data.logs || []).length} events)</summary>
+            <div style="margin-top:0.4rem;font-size:0.72rem;line-height:1.5;">${logs}</div>
+          </details>
+        `;
+      }
+
+      window.submitAgentReview = async (runId, decision) => {
+        try {
+          const res = await fetch(`/api/v1/agents/runs/${encodeURIComponent(runId)}/review`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ decision, notes: `Reviewed from dashboard (${decision})` })
+          });
+          const data = await res.json();
+          if (res.ok) {
+            showToast(`Agent run marked ${decision}`);
+            renderAgentRun(data);
+          } else {
+            showToast((data.error && data.error.message) || 'Review update failed', true);
+          }
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      };
+
+      function escapeHtml(str) {
+        return String(str ?? '').replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
+      }
+
       function showToast(message, isError = false) {
         const container = document.getElementById('toastContainer');
         const toast = document.createElement('div');
         toast.className = `toast ${isError ? 'error' : ''}`;
         toast.textContent = message;
         container.appendChild(toast);
-
         setTimeout(() => {
           toast.style.opacity = '0';
           toast.style.transform = 'translateY(10px)';

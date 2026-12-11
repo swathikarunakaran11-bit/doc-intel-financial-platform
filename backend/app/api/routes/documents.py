@@ -1,11 +1,12 @@
 from typing import Optional
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException, Query, status
+from fastapi import APIRouter, Depends, UploadFile, File, Form, Query, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from backend.app.core.database import get_db
 from backend.app.core.config import settings
 from backend.app.core.logging import logger
+from backend.app.core.security import get_current_owner
 from backend.app.services.document_service import DocumentService
 from backend.app.services.document_validation_service import DocumentValidationError
 from backend.app.schemas.document import (
@@ -16,16 +17,13 @@ from backend.app.schemas.document import (
 
 router = APIRouter()
 
-# -----------------------------------------------------------------------------
-# Health Check Endpoint
-# -----------------------------------------------------------------------------
+
 @router.get(
     "/health",
     summary="Service Health Check",
     description="Returns operational status of the service, database connectivity and version information."
 )
 def health_check(db: Session = Depends(get_db)):
-    # Check DB connection
     db_healthy = True
     try:
         from sqlalchemy import text
@@ -42,9 +40,7 @@ def health_check(db: Session = Depends(get_db)):
         "environment": settings.ENVIRONMENT
     }
 
-# -----------------------------------------------------------------------------
-# Document Upload & Processing Endpoint
-# -----------------------------------------------------------------------------
+
 @router.post(
     "/documents/process",
     response_model=ProcessedDocumentResponse,
@@ -53,14 +49,14 @@ def health_check(db: Session = Depends(get_db)):
         500: {"model": ErrorResponse, "description": "Internal processing error"}
     },
     summary="Upload & Process Financial Document",
-    description="Accepts a PDF, JPG, or PNG financial document (max 3 pages), extracts all visible fields/tables, validates financial relationships, persists result, and returns structured JSON."
+    description="Accepts a PDF, JPG, or PNG financial document (max 3 pages), extracts all visible fields/tables, validates financial relationships, indexes chunks for RAG, persists result, and returns structured JSON."
 )
 async def process_document(
     file: UploadFile = File(..., description="Document file in PDF, JPG, or PNG format (max 3 pages)"),
     document_type: str = Form(..., description="Type of document: invoice | balance_sheet | profit_and_loss | cash_flow_statement"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    owner_id: str = Depends(get_current_owner),
 ):
-    # Validate document_type
     valid_types = ["invoice", "balance_sheet", "profit_and_loss", "cash_flow_statement", "pnl", "cash_flow"]
     norm_doc_type = document_type.lower().strip().replace("-", "_").replace(" ", "_")
     if norm_doc_type not in valid_types:
@@ -81,7 +77,8 @@ async def process_document(
             filename=file.filename or "uploaded_document",
             content=content,
             document_type=norm_doc_type,
-            content_type=file.content_type or ""
+            content_type=file.content_type or "",
+            owner_id=owner_id,
         )
         return result
     except DocumentValidationError as ve:
@@ -107,36 +104,7 @@ async def process_document(
             }
         )
 
-# -----------------------------------------------------------------------------
-# Retrieve Latest Structured Result by Document Name
-# -----------------------------------------------------------------------------
-@router.get(
-    "/documents/{document_name:path}",
-    response_model=ProcessedDocumentResponse,
-    responses={
-        404: {"model": ErrorResponse, "description": "Document not found"}
-    },
-    summary="Retrieve Latest Processed Result by File Name",
-    description="Fetches the most recently processed structured JSON output for a given document name."
-)
-def get_document_by_name(document_name: str, db: Session = Depends(get_db)):
-    service = DocumentService(db)
-    result = service.get_latest_by_name(document_name)
-    if not result:
-        return JSONResponse(
-            status_code=status.HTTP_404_NOT_FOUND,
-            content={
-                "error": {
-                    "code": "DOCUMENT_NOT_FOUND",
-                    "message": f"No processed record found for document name '{document_name}'."
-                }
-            }
-        )
-    return result
 
-# -----------------------------------------------------------------------------
-# List Processed Documents (for Dashboard)
-# -----------------------------------------------------------------------------
 @router.get(
     "/documents",
     response_model=DocumentListResponse,
@@ -149,7 +117,8 @@ def list_documents(
     document_type: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     query: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    owner_id: str = Depends(get_current_owner),
 ):
     service = DocumentService(db)
     return service.list_documents(
@@ -157,5 +126,35 @@ def list_documents(
         limit=limit,
         doc_type=document_type,
         status=status,
-        query=query
+        query=query,
+        owner_id=owner_id,
     )
+
+
+@router.get(
+    "/documents/{document_name:path}",
+    response_model=ProcessedDocumentResponse,
+    responses={
+        404: {"model": ErrorResponse, "description": "Document not found"}
+    },
+    summary="Retrieve Latest Processed Result by File Name",
+    description="Fetches the most recently processed structured JSON output for a given document name."
+)
+def get_document_by_name(
+    document_name: str,
+    db: Session = Depends(get_db),
+    owner_id: str = Depends(get_current_owner),
+):
+    service = DocumentService(db)
+    result = service.get_latest_by_name(document_name, owner_id=owner_id)
+    if not result:
+        return JSONResponse(
+            status_code=status.HTTP_404_NOT_FOUND,
+            content={
+                "error": {
+                    "code": "DOCUMENT_NOT_FOUND",
+                    "message": f"No processed record found for document name '{document_name}'."
+                }
+            }
+        )
+    return result

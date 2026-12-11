@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{{ document_name }} — Document Inspection & Verification Audit</title>
+  <title>{{ document_name }} — Document Inspection &amp; GenAI 2.0 Audit</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -17,98 +17,34 @@
       align-items: center;
       gap: 1rem;
     }
-    .val-banner.pass {
-      background: var(--status-pass-bg);
-      border: 1px solid var(--status-pass-border);
-      color: var(--status-pass-text);
-    }
-    .val-banner.fail {
-      background: var(--status-fail-bg);
-      border: 1px solid var(--status-fail-border);
-      color: var(--status-fail-text);
-    }
-    .subtable-card {
-      background: var(--bg-card);
-      border: 1px solid var(--border-color);
-      border-radius: var(--radius-md);
-      margin-top: 1.5rem;
-      overflow: hidden;
-    }
-    .subtable-header {
-      padding: 1rem 1.25rem;
-      background: rgba(31, 41, 55, 0.4);
-      font-weight: 600;
-      color: #fff;
-      font-size: 0.95rem;
-      border-bottom: 1px solid var(--border-color);
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-    .split-layout-container {
-      display: grid;
-      grid-template-columns: 46% 1fr;
-      gap: 1.5rem;
-      align-items: start;
-      transition: all 0.3s ease;
-    }
-    .split-layout-container.no-preview {
-      grid-template-columns: 1fr;
-    }
-    .split-layout-container.no-preview .preview-pane {
-      display: none;
-    }
-    .preview-pane {
-      background: var(--bg-card);
-      border: 1px solid var(--border-color);
-      border-radius: var(--radius-md);
-      overflow: hidden;
-      position: sticky;
-      top: 5rem;
-      box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.45);
-    }
-    .preview-pane-header {
-      padding: 0.75rem 1rem;
-      background: rgba(30, 41, 59, 0.7);
-      border-bottom: 1px solid var(--border-color);
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-    .preview-pane-body {
-      padding: 0.6rem;
-      background: #090d16;
-      min-height: 480px;
-    }
-    .preview-iframe {
-      width: 100%;
-      height: 820px;
-      border: none;
-      border-radius: var(--radius-sm);
-      background: #1a202c;
-    }
-    .preview-img {
-      width: 100%;
-      max-height: 820px;
-      object-fit: contain;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--border-color);
-      background: #0b0f19;
-    }
+    .val-banner.pass { background: var(--status-pass-bg); border: 1px solid var(--status-pass-border); color: var(--status-pass-text); }
+    .val-banner.fail { background: var(--status-fail-bg); border: 1px solid var(--status-fail-border); color: var(--status-fail-text); }
+    .subtable-card { background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-md); margin-top: 1.5rem; overflow: hidden; }
+    .subtable-header { padding: 1rem 1.25rem; background: rgba(31, 41, 55, 0.4); font-weight: 600; color: #fff; font-size: 0.95rem; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center; }
+    .split-layout-container { display: grid; grid-template-columns: 44% 1fr; gap: 1.5rem; align-items: start; transition: all 0.3s ease; }
+    .split-layout-container.no-preview { grid-template-columns: 1fr; }
+    .split-layout-container.no-preview .preview-pane { display: none; }
+    .preview-pane { background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-md); overflow: hidden; position: sticky; top: 5rem; box-shadow: 0 10px 30px -5px rgba(0,0,0,0.45); }
+    .preview-pane-header { padding: 0.75rem 1rem; background: rgba(30, 41, 59, 0.7); border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center; }
+    .preview-pane-body { padding: 0.6rem; background: #090d16; min-height: 480px; }
+    .preview-iframe { width: 100%; height: 800px; border: none; border-radius: var(--radius-sm); background: #1a202c; }
+    .preview-img { width: 100%; max-height: 800px; object-fit: contain; border-radius: var(--radius-sm); border: 1px solid var(--border-color); background: #0b0f19; }
+    .ai-panel { background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 1.25rem; margin-bottom: 1.25rem; }
+    .chat-box { background: rgba(8,12,20,0.85); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 1rem; height: 320px; overflow-y: auto; display: flex; flex-direction: column; gap: 0.75rem; margin-bottom: 0.85rem; }
+    .chat-msg { padding: 0.75rem 0.9rem; border-radius: var(--radius-sm); font-size: 0.86rem; line-height: 1.45; }
+    .chat-msg.user { background: rgba(99,102,241,0.16); border: 1px solid rgba(99,102,241,0.35); align-self: flex-end; max-width: 85%; }
+    .chat-msg.assistant { background: rgba(255,255,255,0.04); border: 1px solid var(--border-color); align-self: flex-start; max-width: 95%; }
+    .citation-pill { display: inline-block; margin: 0.35rem 0.35rem 0 0; padding: 0.2rem 0.5rem; font-size: 0.72rem; font-family: 'JetBrains Mono', monospace; background: rgba(56,189,248,0.12); border: 1px solid rgba(56,189,248,0.3); color: #7dd3fc; border-radius: 4px; }
+    .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid rgba(255,255,255,0.3); border-top-color: #fff; border-radius: 50%; animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
     @media (max-width: 1100px) {
-      .split-layout-container {
-        grid-template-columns: 1fr;
-      }
-      .preview-pane {
-        position: static;
-        margin-bottom: 1.5rem;
-      }
+      .split-layout-container { grid-template-columns: 1fr; }
+      .preview-pane { position: static; margin-bottom: 1.5rem; }
     }
   </style>
 </head>
 <body>
 
-  <!-- Navigation Bar -->
   <nav class="navbar">
     <div class="brand">
       <div class="brand-icon">
@@ -124,13 +60,8 @@
     </div>
 
     <div class="nav-links">
-      <a href="/" class="nav-link">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
-        Back to Dashboard
-      </a>
-      <a href="/docs" target="_blank" class="nav-link">
-        API Docs
-      </a>
+      <a href="/" class="nav-link">Back to Dashboard</a>
+      <a href="/docs" target="_blank" class="nav-link">API Docs</a>
       <div class="badge-health">
         <span class="pulse-dot"></span>
         <span>Service Operational</span>
@@ -148,7 +79,7 @@
           <span class="badge-type">
             {% if doc.document_type == 'invoice' %}Invoice
             {% elif doc.document_type == 'balance_sheet' %}Balance Sheet
-            {% elif doc.document_type == 'profit_and_loss' %}Profit & Loss
+            {% elif doc.document_type == 'profit_and_loss' %}Profit &amp; Loss
             {% elif doc.document_type == 'cash_flow_statement' %}Cash Flow
             {% else %}{{ doc.document_type }}
             {% endif %}
@@ -181,15 +112,12 @@
 
         <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; justify-content: flex-end;">
           <button id="togglePreviewBtn" class="btn-sm" style="background: rgba(14, 165, 233, 0.15); border-color: #38bdf8; color: #38bdf8;">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
             <span id="togglePreviewText">Hide Source Preview</span>
           </button>
           <button id="copyJsonBtn" class="btn-sm" style="background: rgba(99, 102, 241, 0.15); border-color: var(--accent-primary);">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
             <span>Copy JSON</span>
           </button>
           <button id="downloadJsonBtn" class="btn-sm">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
             <span>Export JSON</span>
           </button>
         </div>
@@ -208,12 +136,9 @@
               {{ doc.file_validation.file_type if doc.file_validation else 'PDF/Image' }}
             </span>
           </div>
-          <div style="display: flex; gap: 0.4rem; align-items: center;">
-            <a href="/raw-file/{{ document_name }}" target="_blank" class="btn-sm" style="padding: 0.25rem 0.6rem; font-size: 0.75rem; text-decoration: none;">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
-              Open File
-            </a>
-          </div>
+          <a href="/raw-file/{{ document_name }}" target="_blank" class="btn-sm" style="padding: 0.25rem 0.6rem; font-size: 0.75rem; text-decoration: none;">
+            Open File
+          </a>
         </div>
         <div class="preview-pane-body">
           {% if doc.file_validation and doc.file_validation.file_type in ['image/png', 'image/jpeg', 'image/webp'] %}
@@ -224,295 +149,320 @@
         </div>
       </div>
 
-      <!-- Right Pane: Extracted Data & Validation Tabs -->
+      <!-- Right Pane: Extracted Data, Math, GenAI, Q&A & Agent Tabs -->
       <div class="data-pane" id="dataPane">
 
-    <!-- Navigation Tabs -->
-    <div class="tabs-nav">
-      <button class="tab-btn active" data-tab="fieldsTab">
-        Extracted Fields & Grounded Evidence
-      </button>
-      <button class="tab-btn" data-tab="validationsTab">
-        Financial Math Validations ({{ doc.validation.checks | length if doc.validation and doc.validation.checks else 0 }})
-      </button>
-      <button class="tab-btn" data-tab="rawJsonTab">
-        Raw Structured JSON
-      </button>
-    </div>
+        <div class="tabs-nav" style="flex-wrap: wrap;">
+          <button class="tab-btn active" data-tab="fieldsTab">Extracted Fields</button>
+          <button class="tab-btn" data-tab="validationsTab">Math &amp; Ratios ({{ doc.validation.checks | length if doc.validation and doc.validation.checks else 0 }})</button>
+          <button class="tab-btn" data-tab="genaiSummaryTab">GenAI Summary</button>
+          <button class="tab-btn" data-tab="docQaTab">Ask Document (RAG)</button>
+          <button class="tab-btn" data-tab="agentMlTab">ML &amp; Agents</button>
+          <button class="tab-btn" data-tab="rawJsonTab">Raw JSON</button>
+        </div>
 
-    <!-- TAB 1: EXTRACTED FIELDS -->
-    <div id="fieldsTab" class="tab-content active">
-
-      <!-- Scalar Fields Grid -->
-      <div class="fields-grid">
-        {% if doc.extracted_data %}
-          {% for field_key, field_obj in doc.extracted_data.items() %}
-            {% if field_key not in ['line_items', 'asset_line_items', 'liability_and_equity_line_items', 'revenue_line_items', 'expense_line_items', 'operating_activities', 'investing_activities', 'financing_activities', 'total_assets', 'total_liabilities', 'total_equity', 'total_capital_and_liabilities', 'revenue', 'operating_profit', 'net_profit', 'operating_cash_flow', 'investing_cash_flow', 'financing_cash_flow', 'net_change_in_cash', 'beginning_cash', 'ending_cash'] %}
-              {% if field_obj is mapping and 'value' in field_obj %}
-                <div class="field-card {% if field_obj.value is none %}missing{% endif %}">
-                  <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <div class="field-name">{{ field_key | replace('_', ' ') }}</div>
-                    {% if field_obj.confidence %}
-                      <span style="font-size: 0.72rem; font-family: 'JetBrains Mono', monospace; color: var(--text-faint);">
-                        Conf: {{ (field_obj.confidence * 100) | round(0) }}%
-                      </span>
-                    {% endif %}
-                  </div>
-
-                  <div class="field-value {% if field_obj.value is none %}missing{% endif %}">
-                    {% if field_obj.value is not none %}
-                      {{ field_obj.value }}
-                    {% else %}
-                      Not Detected / Not Specified
-                    {% endif %}
-                  </div>
-
-                  {% if field_obj.evidence and field_obj.evidence.source_text %}
-                    <div class="evidence-box">
-                      <div style="font-weight: 600; color: var(--text-muted); font-size: 0.7rem; margin-bottom: 0.15rem;">
-                        Citation [Page {{ field_obj.evidence.page_number }}]:
+        <!-- TAB 1: EXTRACTED FIELDS -->
+        <div id="fieldsTab" class="tab-content active">
+          <div class="fields-grid">
+            {% if doc.extracted_data %}
+              {% for field_key, field_obj in doc.extracted_data.items() %}
+                {% if field_key not in ['line_items', 'asset_line_items', 'liability_and_equity_line_items', 'revenue_line_items', 'expense_line_items', 'operating_activities', 'investing_activities', 'financing_activities', 'total_assets', 'total_liabilities', 'total_equity', 'total_capital_and_liabilities', 'revenue', 'operating_profit', 'net_profit', 'operating_cash_flow', 'investing_cash_flow', 'financing_cash_flow', 'net_change_in_cash', 'beginning_cash', 'ending_cash'] %}
+                  {% if field_obj is mapping and 'value' in field_obj %}
+                    <div class="field-card {% if field_obj.value is none %}missing{% endif %}">
+                      <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <div class="field-name">{{ field_key | replace('_', ' ') }}</div>
+                        {% if field_obj.confidence %}
+                          <span style="font-size: 0.72rem; font-family: 'JetBrains Mono', monospace; color: var(--text-faint);">
+                            Conf: {{ (field_obj.confidence * 100) | round(0) }}%
+                          </span>
+                        {% endif %}
                       </div>
-                      "{{ field_obj.evidence.source_text }}"
+                      <div class="field-value {% if field_obj.value is none %}missing{% endif %}">
+                        {% if field_obj.value is not none %}{{ field_obj.value }}{% else %}Not Detected / Not Specified{% endif %}
+                      </div>
+                      {% if field_obj.evidence and field_obj.evidence.source_text %}
+                        <div class="evidence-box">
+                          <div style="font-weight: 600; color: var(--text-muted); font-size: 0.7rem; margin-bottom: 0.15rem;">
+                            Citation [Page {{ field_obj.evidence.page_number }}]:
+                          </div>
+                          "{{ field_obj.evidence.source_text }}"
+                        </div>
+                      {% endif %}
                     </div>
                   {% endif %}
-                </div>
-              {% endif %}
-            {% endif %}
-          {% endfor %}
-        {% endif %}
-      </div>
-
-      <!-- Specialized Section: Invoice Line Items -->
-      {% if doc.extracted_data and doc.extracted_data.line_items %}
-        <div class="subtable-card">
-          <div class="subtable-header">
-            <span>Invoice Line Items Breakdown ({{ doc.extracted_data.line_items | length }} items detected)</span>
-            <span style="font-size: 0.8rem; color: var(--text-muted);">Validated against Unit Price × Quantity</span>
-          </div>
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Item Description</th>
-                <th style="text-align: right;">Quantity</th>
-                <th style="text-align: right;">Unit Price</th>
-                <th style="text-align: right;">Reported Amount</th>
-                <th style="text-align: right;">Confidence</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for item in doc.extracted_data.line_items %}
-                <tr>
-                  <td style="color: var(--text-faint); font-family: 'JetBrains Mono', monospace;">{{ loop.index }}</td>
-                  <td style="font-weight: 600; color: #fff;">{{ item.description }}</td>
-                  <td style="text-align: right; font-family: 'JetBrains Mono', monospace;">{{ item.quantity }}</td>
-                  <td style="text-align: right; font-family: 'JetBrains Mono', monospace;">{{ item.unit_price }}</td>
-                  <td style="text-align: right; font-weight: 700; color: var(--status-pass-text); font-family: 'JetBrains Mono', monospace;">
-                    {{ item.amount }}
-                  </td>
-                  <td style="text-align: right; font-family: 'JetBrains Mono', monospace; font-size: 0.8rem;">
-                    {{ (item.confidence * 100) | round(0) if item.confidence else 95 }}%
-                  </td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      {% endif %}
-
-      <!-- Specialized Section: Multi-Period Financial Statement Summaries -->
-      {% if doc.extracted_data and doc.extracted_data.periods %}
-        <div class="subtable-card">
-          <div class="subtable-header">
-            <span>Statement Multi-Period Summary Matrix</span>
-            <span style="font-size: 0.8rem; color: var(--text-muted);">Periods: {{ doc.extracted_data.periods | join(', ') }}</span>
-          </div>
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Statement Metric</th>
-                {% for period in doc.extracted_data.periods %}
-                  <th style="text-align: right;">{{ period }}</th>
-                {% endfor %}
-              </tr>
-            </thead>
-            <tbody>
-              {% for metric_key, metric_title in [
-                ('total_assets', 'Total Assets'),
-                ('total_liabilities', 'Total Liabilities'),
-                ('total_equity', 'Total Equity'),
-                ('total_capital_and_liabilities', 'Total Capital & Liabilities'),
-                ('revenue', 'Total Revenue / Turnover'),
-                ('operating_profit', 'Operating Profit / EBIT'),
-                ('net_profit', 'Net Profit / Net Income'),
-                ('operating_cash_flow', 'Cash from Operating Activities'),
-                ('investing_cash_flow', 'Cash from Investing Activities'),
-                ('financing_cash_flow', 'Cash from Financing Activities'),
-                ('net_change_in_cash', 'Net Increase / (Decrease) in Cash')
-              ] %}
-                {% if doc.extracted_data.get(metric_key) %}
-                  <tr>
-                    <td style="font-weight: 600; color: #fff;">{{ metric_title }}</td>
-                    {% for period in doc.extracted_data.periods %}
-                      {% set p_data = doc.extracted_data[metric_key].get(period) %}
-                      <td style="text-align: right; font-family: 'JetBrains Mono', monospace; font-weight: 600;">
-                        {% if p_data and p_data.value is not none %}
-                          {{ "{:,.2f}".format(p_data.value) if p_data.value is number else p_data.value }}
-                        {% else %}
-                          <span style="color: var(--text-faint);">-</span>
-                        {% endif %}
-                      </td>
-                    {% endfor %}
-                  </tr>
                 {% endif %}
               {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      {% endif %}
-
-    </div>
-
-    <!-- TAB 2: FINANCIAL VALIDATIONS -->
-    <div id="validationsTab" class="tab-content">
-      
-      <!-- Overall Validation Status Banner -->
-      <div class="val-banner {% if doc.validation and doc.validation.overall_status == 'PASS' %}pass{% else %}fail{% endif %}">
-        <div style="font-size: 1.5rem;">
-          {% if doc.validation and doc.validation.overall_status == 'PASS' %}✓{% else %}⚠️{% endif %}
-        </div>
-        <div>
-          <div style="font-weight: 700; font-size: 1.05rem;">
-            Overall Reconciliation Status: {{ doc.validation.overall_status if doc.validation else 'PASS' }}
-          </div>
-          <div style="font-size: 0.85rem; opacity: 0.9; margin-top: 0.2rem;">
-            {% if doc.validation and doc.validation.overall_status == 'PASS' %}
-              All verified mathematical relationships reconciled within allowable numerical tolerance (±0.05).
-            {% else %}
-              One or more accounting equations or mathematical reconciliations failed. Review the audit cards below.
             {% endif %}
           </div>
-        </div>
-      </div>
 
-      <!-- Issues List if any -->
-      {% if doc.validation and doc.validation.issues and doc.validation.issues | length > 0 %}
-        <div style="margin-bottom: 1.5rem; padding: 1rem 1.25rem; background: rgba(239, 68, 68, 0.08); border-left: 3px solid #ef4444; border-radius: var(--radius-sm);">
-          <div style="font-weight: 700; color: #f87171; font-size: 0.9rem; margin-bottom: 0.4rem;">Discrepancy Notes:</div>
-          <ul style="padding-left: 1.25rem; font-size: 0.85rem; color: #fca5a5;">
-            {% for issue in doc.validation.issues %}
-              <li>{{ issue }}</li>
+          {% if doc.extracted_data and doc.extracted_data.line_items %}
+            <div class="subtable-card">
+              <div class="subtable-header">
+                <span>Invoice Line Items Breakdown ({{ doc.extracted_data.line_items | length }} items detected)</span>
+                <span style="font-size: 0.8rem; color: var(--text-muted);">Validated against Unit Price × Quantity</span>
+              </div>
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>#</th><th>Item Description</th><th style="text-align:right;">Qty</th><th style="text-align:right;">Unit Price</th><th style="text-align:right;">Amount</th><th style="text-align:right;">Conf</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for item in doc.extracted_data.line_items %}
+                    <tr>
+                      <td style="color:var(--text-faint);font-family:'JetBrains Mono',monospace;">{{ loop.index }}</td>
+                      <td style="font-weight:600;color:#fff;">{{ item.description }}</td>
+                      <td style="text-align:right;font-family:'JetBrains Mono',monospace;">{{ item.quantity }}</td>
+                      <td style="text-align:right;font-family:'JetBrains Mono',monospace;">{{ item.unit_price }}</td>
+                      <td style="text-align:right;font-weight:700;color:var(--status-pass-text);font-family:'JetBrains Mono',monospace;">{{ item.amount }}</td>
+                      <td style="text-align:right;font-family:'JetBrains Mono',monospace;font-size:0.8rem;">{{ (item.confidence * 100) | round(0) if item.confidence else 95 }}%</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% endif %}
+
+          {% if doc.extracted_data and doc.extracted_data.periods %}
+            <div class="subtable-card">
+              <div class="subtable-header">
+                <span>Statement Multi-Period Summary Matrix</span>
+                <span style="font-size: 0.8rem; color: var(--text-muted);">Periods: {{ doc.extracted_data.periods | join(', ') }}</span>
+              </div>
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Statement Metric</th>
+                    {% for period in doc.extracted_data.periods %}<th style="text-align:right;">{{ period }}</th>{% endfor %}
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for metric_key, metric_title in [
+                    ('total_assets', 'Total Assets'),
+                    ('total_liabilities', 'Total Liabilities'),
+                    ('total_equity', 'Total Equity'),
+                    ('total_capital_and_liabilities', 'Total Capital & Liabilities'),
+                    ('revenue', 'Total Revenue / Turnover'),
+                    ('total_expenditure', 'Total Expenditure'),
+                    ('operating_profit', 'Operating Profit / EBIT'),
+                    ('net_profit', 'Net Profit / Net Income'),
+                    ('operating_cash_flow', 'Cash from Operating Activities'),
+                    ('investing_cash_flow', 'Cash from Investing Activities'),
+                    ('financing_cash_flow', 'Cash from Financing Activities'),
+                    ('net_change_in_cash', 'Net Increase / (Decrease) in Cash')
+                  ] %}
+                    {% if doc.extracted_data.get(metric_key) %}
+                      <tr>
+                        <td style="font-weight: 600; color: #fff;">{{ metric_title }}</td>
+                        {% for period in doc.extracted_data.periods %}
+                          {% set p_data = doc.extracted_data[metric_key].get(period) %}
+                          <td style="text-align: right; font-family: 'JetBrains Mono', monospace; font-weight: 600;">
+                            {% if p_data and p_data.value is not none %}{{ "{:,.2f}".format(p_data.value) if p_data.value is number else p_data.value }}{% else %}-{% endif %}
+                          </td>
+                        {% endfor %}
+                      </tr>
+                    {% endif %}
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% endif %}
+        </div>
+
+        <!-- TAB 2: FINANCIAL VALIDATIONS & RATIOS -->
+        <div id="validationsTab" class="tab-content">
+          <div class="val-banner {% if doc.validation and doc.validation.overall_status == 'PASS' %}pass{% else %}fail{% endif %}">
+            <div style="font-size: 1.5rem;">{% if doc.validation and doc.validation.overall_status == 'PASS' %}✓{% else %}⚠️{% endif %}</div>
+            <div>
+              <div style="font-weight: 700; font-size: 1.05rem;">Overall Reconciliation Status: {{ doc.validation.overall_status if doc.validation else 'PASS' }}</div>
+              <div style="font-size: 0.85rem; opacity: 0.9; margin-top: 0.2rem;">
+                {% if doc.validation and doc.validation.overall_status == 'PASS' %}
+                  All verified mathematical relationships reconciled within allowable numerical tolerance (±0.05).
+                {% else %}
+                  One or more accounting equations failed. Use "Explain Discrepancies" for LLM accounting analysis.
+                {% endif %}
+              </div>
+            </div>
+          </div>
+
+          <div style="margin-bottom: 1rem;">
+            <button type="button" id="explainDiscrepanciesBtn" class="btn-primary" style="padding: 0.6rem 1.1rem; font-size: 0.86rem;">
+              Explain Discrepancies with GenAI
+            </button>
+          </div>
+          <div id="discrepancyExplainBox" class="ai-panel" style="display: none;"></div>
+
+          {% if doc.validation and doc.validation.issues and doc.validation.issues | length > 0 %}
+            <div style="margin-bottom: 1.5rem; padding: 1rem 1.25rem; background: rgba(239, 68, 68, 0.08); border-left: 3px solid #ef4444; border-radius: var(--radius-sm);">
+              <div style="font-weight: 700; color: #f87171; font-size: 0.9rem; margin-bottom: 0.4rem;">Discrepancy Notes:</div>
+              <ul style="padding-left: 1.25rem; font-size: 0.85rem; color: #fca5a5;">
+                {% for issue in doc.validation.issues %}<li>{{ issue }}</li>{% endfor %}
+              </ul>
+            </div>
+          {% endif %}
+
+          {% if doc.validation and doc.validation.checks %}
+            {% for check in doc.validation.checks %}
+              <div class="validation-card {% if check.status == 'FAIL' %}fail{% endif %}">
+                <div class="val-header">
+                  <div class="val-title">{{ check.name | replace('_', ' ') | title }}</div>
+                  <span class="badge-status {% if check.status == 'PASS' %}pass{% elif check.status == 'FAIL' %}fail{% else %}na{% endif %}">{{ check.status }}</span>
+                </div>
+                {% if check.description %}<div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 0.5rem;">{{ check.description }}</div>{% endif %}
+                <div class="val-formula">Formula: {{ check.formula }}</div>
+                <div class="val-results">
+                  <div><span style="color:var(--text-muted);font-size:0.78rem;">Calculated:</span> <strong style="font-family:'JetBrains Mono',monospace;">{{ check.calculated_value if check.calculated_value is not none else 'N/A' }}</strong></div>
+                  <div><span style="color:var(--text-muted);font-size:0.78rem;">Reported:</span> <strong style="font-family:'JetBrains Mono',monospace;">{{ check.reported_value if check.reported_value is not none else 'N/A' }}</strong></div>
+                  <div><span style="color:var(--text-muted);font-size:0.78rem;">Variance:</span> <strong style="font-family:'JetBrains Mono',monospace;">{{ check.variance if check.variance is not none else '0.00' }}</strong></div>
+                </div>
+              </div>
             {% endfor %}
-          </ul>
+          {% endif %}
+
+          {% if ratios and ratios | length > 0 %}
+            <div class="subtable-card">
+              <div class="subtable-header">
+                <span>Deterministic Python Financial Ratios</span>
+                <span style="font-size: 0.8rem; color: var(--text-muted);">Zero-LLM-arithmetic calculations</span>
+              </div>
+              <table class="data-table">
+                <thead><tr><th>Metric</th><th>Formula</th><th style="text-align:right;">Result</th></tr></thead>
+                <tbody>
+                  {% for r in ratios %}
+                    <tr>
+                      <td style="font-weight:600;color:#fff;">{{ r.name | replace('_', ' ') | title }}</td>
+                      <td style="font-family:'JetBrains Mono',monospace;font-size:0.8rem;color:#a5b4fc;">{{ r.calculation }}</td>
+                      <td style="text-align:right;font-family:'JetBrains Mono',monospace;font-weight:700;color:#34d399;">{{ r.expected_result }}{% if r.unit == '%' %}%{% endif %}</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% endif %}
         </div>
-      {% endif %}
 
-      <!-- Validation Checks List -->
-      {% if doc.validation and doc.validation.checks and doc.validation.checks | length > 0 %}
-        {% for check in doc.validation.checks %}
-          <div class="validation-card {% if check.status == 'FAIL' %}fail{% endif %}">
-            <div class="val-header">
-              <div class="val-title">{{ check.name | replace('_', ' ') | title }}</div>
-              <span class="badge-status {% if check.status == 'PASS' %}pass{% elif check.status == 'FAIL' %}fail{% else %}na{% endif %}">
-                {{ check.status }}
-              </span>
+        <!-- TAB 3: GENAI SUMMARY -->
+        <div id="genaiSummaryTab" class="tab-content">
+          <div class="ai-panel">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;margin-bottom:1rem;">
+              <div>
+                <h3 style="color:#fff;font-size:1.05rem;">GenAI Financial Document Summary</h3>
+                <p style="font-size:0.82rem;color:var(--text-muted);">Strictly grounded in extracted fields and OCR/native text. Missing fields are explicitly flagged.</p>
+              </div>
+              <button type="button" id="generateSummaryBtn" class="btn-primary" style="padding:0.6rem 1.1rem;font-size:0.86rem;">
+                {% if doc.genai_summary %}Regenerate Summary{% else %}Generate GenAI Summary{% endif %}
+              </button>
             </div>
 
-            {% if check.description %}
-              <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 0.5rem;">
-                {{ check.description }}
-              </div>
-            {% endif %}
-
-            <div class="val-formula">
-              Formula: {{ check.formula }}
-            </div>
-
-            {% if check.operands %}
-              <div class="val-operands">
-                {% for op_key, op_val in check.operands.items() %}
-                  <div>
-                    <span style="color: var(--text-muted); text-transform: uppercase; font-size: 0.72rem; font-weight: 600;">{{ op_key }}:</span>
-                    <strong style="color: #fff; font-family: 'JetBrains Mono', monospace; font-size: 0.85rem;">{{ op_val }}</strong>
-                  </div>
-                {% endfor %}
-              </div>
-            {% endif %}
-
-            <div class="val-results">
-              <div>
-                <span style="color: var(--text-muted); font-size: 0.78rem;">Calculated Value:</span>
-                <div style="font-family: 'JetBrains Mono', monospace; color: #fff; font-size: 1.05rem;">
-                  {% if check.calculated_value is not none %}{{ check.calculated_value }}{% else %}N/A{% endif %}
+            <div id="summaryContent">
+              {% if doc.genai_summary %}
+                <p style="margin-bottom:0.85rem;">{{ doc.genai_summary.executive_summary }}</p>
+                {% if doc.genai_summary.missing_fields %}
+                  <div style="margin-bottom:0.75rem;color:#fbbf24;font-size:0.85rem;"><strong>Missing Fields:</strong> {{ doc.genai_summary.missing_fields | join(', ') }}</div>
+                {% endif %}
+                {% if doc.genai_summary.observations %}
+                  <ul style="padding-left:1.25rem;font-size:0.86rem;color:var(--text-muted);">
+                    {% for obs in doc.genai_summary.observations %}<li>{{ obs }}</li>{% endfor %}
+                  </ul>
+                {% endif %}
+              {% elif not llm_status.configured %}
+                <div style="padding:0.85rem;background:rgba(245,158,11,0.08);border:1px solid var(--status-warn-border);border-radius:6px;color:#fbbf24;font-size:0.85rem;">
+                  {{ llm_status.setup_message }}
                 </div>
-              </div>
-
-              <div>
-                <span style="color: var(--text-muted); font-size: 0.78rem;">Reported Value:</span>
-                <div style="font-family: 'JetBrains Mono', monospace; color: #fff; font-size: 1.05rem;">
-                  {% if check.reported_value is not none %}{{ check.reported_value }}{% else %}N/A{% endif %}
-                </div>
-              </div>
-
-              <div>
-                <span style="color: var(--text-muted); font-size: 0.78rem;">Variance / Delta:</span>
-                <div style="font-family: 'JetBrains Mono', monospace; font-size: 1.05rem; {% if check.variance and check.variance > 0.05 %}color: #f87171; font-weight: 700;{% else %}color: var(--status-pass-text);{% endif %}">
-                  {% if check.variance is not none %}{{ check.variance }}{% else %}0.00{% endif %}
-                </div>
-              </div>
+              {% else %}
+                <div style="color:var(--text-muted);font-size:0.86rem;">Click "Generate GenAI Summary" to produce a grounded summary with {{ llm_status.provider }} ({{ llm_status.model }}).</div>
+              {% endif %}
             </div>
           </div>
-        {% endfor %}
-      {% else %}
-        <div style="padding: 2.5rem; text-align: center; color: var(--text-muted); background: var(--bg-card); border-radius: var(--radius-md); border: 1px solid var(--border-color);">
-          No explicit mathematical verification checks configured for this document type.
         </div>
-      {% endif %}
 
-    </div>
+        <!-- TAB 4: DOCUMENT Q&A (RAG) -->
+        <div id="docQaTab" class="tab-content">
+          <div class="ai-panel">
+            <h3 style="color:#fff;font-size:1.05rem;margin-bottom:0.25rem;">Ask Questions About {{ document_name }}</h3>
+            <p style="font-size:0.82rem;color:var(--text-muted);margin-bottom:1rem;">Scoped strictly to this document's retrieved chunks and extracted facts.</p>
 
-    <!-- TAB 3: RAW STRUCTURED JSON -->
-    <div id="rawJsonTab" class="tab-content">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem;">
-        <span style="font-size: 0.85rem; color: var(--text-muted); font-weight: 500;">Complete API Payload Schema (Pydantic ProcessedDocumentResponse)</span>
-        <button id="inlineCopyBtn" class="btn-sm">Copy Raw JSON</button>
+            <div class="chat-box" id="docChatBox">
+              <div class="chat-msg assistant">Ask any question about this document, such as missing fields, major amounts, or financial position.</div>
+            </div>
+
+            <form id="docQaForm" style="display:flex;gap:0.5rem;">
+              <input type="text" id="docQaInput" class="form-input" style="flex:1;" placeholder="Ask a question about {{ document_name }}..." required />
+              <button type="submit" id="docQaBtn" class="btn-primary" style="padding:0.65rem 1.1rem;">Ask</button>
+            </form>
+          </div>
+        </div>
+
+        <!-- TAB 5: ML ANOMALY & LANGGRAPH AGENTS -->
+        <div id="agentMlTab" class="tab-content">
+          <div class="ai-panel">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.75rem;">
+              <h3 style="color:#fff;font-size:1.05rem;">Isolation Forest Anomaly Analysis</h3>
+              <button type="button" id="docAnomalyBtn" class="btn-sm">Run Anomaly Check</button>
+            </div>
+            <div id="docAnomalyResult" style="font-size:0.85rem;color:var(--text-muted);">
+              {% if doc.anomaly_results %}
+                Risk: <strong>{{ doc.anomaly_results.risk_level }}</strong> | Score: <strong>{{ doc.anomaly_results.anomaly_score }}</strong>
+                <div style="font-size:0.78rem;color:#fbbf24;margin-top:0.25rem;">{{ doc.anomaly_results.disclaimer }}</div>
+              {% else %}
+                Click "Run Anomaly Check" to evaluate this document against the corpus with Scikit-learn Isolation Forest.
+              {% endif %}
+            </div>
+          </div>
+
+          <div class="ai-panel">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.75rem;">
+              <h3 style="color:#fff;font-size:1.05rem;">LangGraph Multi-Agent Audit</h3>
+              <button type="button" id="docAgentBtn" class="btn-primary" style="padding:0.55rem 1rem;font-size:0.85rem;">Run Agent Workflow</button>
+            </div>
+            <div id="docAgentResult" style="font-size:0.85rem;color:var(--text-muted);">
+              {% if doc.agent_status %}
+                Latest Status: <strong>{{ doc.agent_status.status }}</strong> (Review: {{ doc.agent_status.human_review_status }})
+              {% else %}
+                Click "Run Agent Workflow" to execute the 7-agent LangGraph audit on this document.
+              {% endif %}
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 6: RAW STRUCTURED JSON -->
+        <div id="rawJsonTab" class="tab-content">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem;">
+            <span style="font-size: 0.85rem; color: var(--text-muted); font-weight: 500;">Complete API Payload Schema</span>
+            <button id="inlineCopyBtn" class="btn-sm">Copy Raw JSON</button>
+          </div>
+          <pre class="json-viewer" id="jsonDisplay">{{ doc | tojson(indent=2) }}</pre>
+        </div>
+
       </div>
-      <pre class="json-viewer" id="jsonDisplay">{{ doc | tojson(indent=2) }}</pre>
     </div>
-
-      </div><!-- /.data-pane -->
-    </div><!-- /.split-layout-container -->
 
   </main>
 
   <div class="toast-container" id="toastContainer"></div>
 
-  <!-- Interactive Client Script -->
   <script>
     document.addEventListener('DOMContentLoaded', () => {
+      const DOC_ID = {{ (doc.document_id or document_name) | tojson }};
+      const DOC_NAME = {{ document_name | tojson }};
+
       // Tab Switching
       const tabBtns = document.querySelectorAll('.tab-btn');
       const tabContents = document.querySelectorAll('.tab-content');
-
       tabBtns.forEach(btn => {
         btn.addEventListener('click', () => {
           tabBtns.forEach(b => b.classList.remove('active'));
           tabContents.forEach(c => c.classList.remove('active'));
-
           btn.classList.add('active');
-          const targetTabId = btn.getAttribute('data-tab');
-          const targetContent = document.getElementById(targetTabId);
-          if (targetContent) {
-            targetContent.classList.add('active');
-          }
+          const el = document.getElementById(btn.getAttribute('data-tab'));
+          if (el) el.classList.add('active');
         });
       });
 
-      // Toggle Document Preview Split Pane
+      // Toggle Source Preview
       const togglePreviewBtn = document.getElementById('togglePreviewBtn');
       const togglePreviewText = document.getElementById('togglePreviewText');
       const splitLayout = document.getElementById('splitLayout');
-
       if (togglePreviewBtn && splitLayout) {
         togglePreviewBtn.addEventListener('click', () => {
           const isHidden = splitLayout.classList.toggle('no-preview');
@@ -520,52 +470,149 @@
         });
       }
 
-      // Copy JSON Buttons
+      // Copy & Download JSON
       const rawJson = document.getElementById('jsonDisplay').textContent;
-      const copyJsonBtn = document.getElementById('copyJsonBtn');
-      const inlineCopyBtn = document.getElementById('inlineCopyBtn');
-      const downloadJsonBtn = document.getElementById('downloadJsonBtn');
-
       function copyToClipboard() {
-        navigator.clipboard.writeText(rawJson).then(() => {
-          showToast('JSON copied to clipboard!');
-        }).catch(() => {
-          showToast('Failed to copy to clipboard', true);
-        });
+        navigator.clipboard.writeText(rawJson).then(() => showToast('JSON copied!')).catch(() => showToast('Copy failed', true));
       }
+      document.getElementById('copyJsonBtn')?.addEventListener('click', copyToClipboard);
+      document.getElementById('inlineCopyBtn')?.addEventListener('click', copyToClipboard);
+      document.getElementById('downloadJsonBtn')?.addEventListener('click', () => {
+        const blob = new Blob([rawJson], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${DOC_NAME}_extracted_result.json`;
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      });
 
-      if (copyJsonBtn) copyJsonBtn.addEventListener('click', copyToClipboard);
-      if (inlineCopyBtn) inlineCopyBtn.addEventListener('click', copyToClipboard);
+      // GenAI Summary
+      const genSummaryBtn = document.getElementById('generateSummaryBtn');
+      const summaryContent = document.getElementById('summaryContent');
+      genSummaryBtn?.addEventListener('click', async () => {
+        genSummaryBtn.disabled = true;
+        summaryContent.innerHTML = '<span class="spinner"></span> Generating grounded summary...';
+        try {
+          const res = await fetch(`/api/v1/documents/${encodeURIComponent(DOC_ID)}/summarize`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ force_refresh: true })
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            summaryContent.innerHTML = `<div style="color:#fbbf24;"><strong>Notice:</strong> ${escapeHtml((data.error && data.error.message) || 'Summary failed')}</div>`;
+          } else {
+            summaryContent.innerHTML = `
+              <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:0.5rem;">Provider: ${escapeHtml(data.provider)} / ${escapeHtml(data.model)} (${data.latency_ms} ms)</div>
+              <p style="margin-bottom:0.75rem;">${escapeHtml(data.executive_summary)}</p>
+              ${(data.missing_fields && data.missing_fields.length) ? `<div style="color:#fbbf24;font-size:0.84rem;margin-bottom:0.6rem;"><strong>Missing Fields:</strong> ${escapeHtml(data.missing_fields.join(', '))}</div>` : ''}
+              <ul style="padding-left:1.25rem;font-size:0.85rem;color:var(--text-muted);">${(data.observations || []).map(o => `<li>${escapeHtml(o)}</li>`).join('')}</ul>
+            `;
+          }
+        } catch (err) {
+          summaryContent.innerHTML = `<div style="color:#f87171;">Error: ${escapeHtml(err.message)}</div>`;
+        } finally {
+          genSummaryBtn.disabled = false;
+        }
+      });
 
-      // Export/Download JSON File
-      if (downloadJsonBtn) {
-        downloadJsonBtn.addEventListener('click', () => {
-          const blob = new Blob([rawJson], { type: 'application/json' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = "{{ document_name }}_extracted_result.json";
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          URL.revokeObjectURL(url);
-          showToast('Download initiated: {{ document_name }}_extracted_result.json');
+      // Discrepancy Explanation
+      const explainBtn = document.getElementById('explainDiscrepanciesBtn');
+      const explainBox = document.getElementById('discrepancyExplainBox');
+      explainBtn?.addEventListener('click', async () => {
+        explainBox.style.display = 'block';
+        explainBox.innerHTML = '<span class="spinner"></span> Analyzing validation checks...';
+        try {
+          const res = await fetch(`/api/v1/documents/${encodeURIComponent(DOC_ID)}/explain-discrepancies`, { method: 'POST' });
+          const data = await res.json();
+          if (!res.ok) {
+            explainBox.innerHTML = `<div style="color:#fbbf24;">${escapeHtml((data.error && data.error.message) || 'Explanation failed')}</div>`;
+          } else {
+            explainBox.innerHTML = `
+              <p style="margin-bottom:0.6rem;"><strong>${escapeHtml(data.summary)}</strong></p>
+              <ul style="padding-left:1.2rem;font-size:0.84rem;color:var(--text-muted);">
+                ${(data.discrepancy_explanations || []).map(d => `<li><strong>${escapeHtml(d.check_name)}:</strong> ${escapeHtml(d.explanation)} (Action: ${escapeHtml(d.recommended_action)})</li>`).join('')}
+              </ul>`;
+          }
+        } catch (err) {
+          explainBox.innerHTML = `<div style="color:#f87171;">Error: ${escapeHtml(err.message)}</div>`;
+        }
+      });
+
+      // Document-scoped RAG Q&A
+      const docQaForm = document.getElementById('docQaForm');
+      const docQaInput = document.getElementById('docQaInput');
+      const docChatBox = document.getElementById('docChatBox');
+      docQaForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const q = docQaInput.value.trim();
+        if (!q) return;
+        const uDiv = document.createElement('div'); uDiv.className = 'chat-msg user'; uDiv.textContent = q; docChatBox.appendChild(uDiv);
+        const aDiv = document.createElement('div'); aDiv.className = 'chat-msg assistant'; aDiv.textContent = 'Searching chunks & generating answer...'; docChatBox.appendChild(aDiv);
+        docQaInput.value = '';
+        docChatBox.scrollTop = docChatBox.scrollHeight;
+
+        try {
+          const res = await fetch('/api/v1/qa/ask', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ question: q, document_ids: [DOC_ID], session_id: `doc_${DOC_ID}` })
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            aDiv.innerHTML = `<span style="color:#fbbf24;">${escapeHtml((data.error && data.error.message) || 'Q&A failed')}</span>`;
+          } else {
+            let html = `<div>${escapeHtml(data.answer)}</div>`;
+            if (data.sources && data.sources.length) {
+              html += `<div>` + data.sources.map(s => `<span class="citation-pill">${escapeHtml(s.document_name)} p.${s.page_number} (score ${s.score})</span>`).join('') + `</div>`;
+            }
+            aDiv.innerHTML = html;
+          }
+        } catch (err) {
+          aDiv.innerHTML = `<span style="color:#f87171;">Error: ${escapeHtml(err.message)}</span>`;
+        }
+        docChatBox.scrollTop = docChatBox.scrollHeight;
+      });
+
+      // Anomaly Check
+      document.getElementById('docAnomalyBtn')?.addEventListener('click', async () => {
+        const box = document.getElementById('docAnomalyResult');
+        box.innerHTML = '<span class="spinner"></span> Running Isolation Forest...';
+        const res = await fetch(`/api/v1/documents/${encodeURIComponent(DOC_ID)}/anomalies`);
+        const data = await res.json();
+        if (data.status === 'insufficient_data') {
+          box.innerHTML = `<div style="color:#fbbf24;">${escapeHtml(data.message)}</div><div style="font-size:0.78rem;margin-top:0.25rem;">${escapeHtml(data.disclaimer)}</div>`;
+        } else if (data.target_result) {
+          const t = data.target_result;
+          box.innerHTML = `Risk Level: <strong>${escapeHtml(t.risk_level)}</strong> | Outlier Score: <strong>${t.anomaly_score}</strong><div style="font-size:0.78rem;color:#fbbf24;margin-top:0.3rem;">${escapeHtml(t.disclaimer)}</div>`;
+        }
+      });
+
+      // LangGraph Agent Audit on This Document
+      document.getElementById('docAgentBtn')?.addEventListener('click', async () => {
+        const box = document.getElementById('docAgentResult');
+        box.innerHTML = '<span class="spinner"></span> Running 7-agent LangGraph audit...';
+        const res = await fetch('/api/v1/agents/analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ request_text: `Audit ${DOC_NAME} for completeness, math accuracy, and anomalies.`, document_ids: [DOC_ID] })
         });
-      }
+        const data = await res.json();
+        const fin = (data.report && data.report.financial_analysis) || {};
+        box.innerHTML = `<div>Status: <strong>${escapeHtml(data.status)}</strong> | HITL: <strong>${escapeHtml(data.human_review_status)}</strong></div><p style="margin-top:0.4rem;">${escapeHtml(fin.analysis_summary || '')}</p>`;
+      });
 
-      // Toast Notification Helper
+      function escapeHtml(str) {
+        return String(str ?? '').replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
+      }
       function showToast(message, isError = false) {
         const container = document.getElementById('toastContainer');
         const toast = document.createElement('div');
         toast.className = `toast ${isError ? 'error' : ''}`;
         toast.textContent = message;
         container.appendChild(toast);
-
-        setTimeout(() => {
-          toast.style.opacity = '0';
-          toast.style.transform = 'translateY(10px)';
-          setTimeout(() => toast.remove(), 300);
-        }, 3500);
+        setTimeout(() => { toast.style.opacity = '0'; setTimeout(() => toast.remove(), 300); }, 3500);
       }
     });
   </script>

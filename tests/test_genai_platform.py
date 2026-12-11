@@ -1,0 +1,499 @@
+import io
+import json
+import os
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image, ImageDraw
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from backend.app.agents.workflow import FinancialAgentWorkflow
+from backend.app.core.config import settings
+from backend.app.core.database import Base, ensure_schema_migrations, get_db
+from backend.app.genai.document_chunking.chunker import DocumentChunker
+from backend.app.genai.embeddings.embedder import EmbeddingService
+from backend.app.genai.financial_analysis.calculator import DeterministicFinancialAnalyzer
+from backend.app.genai.financial_analysis.comparison import MultiDocumentComparisonService
+from backend.app.genai.llm.base import (
+    BaseLLMProvider,
+    LLMConfig,
+    LLMInvalidResponseError,
+    LLMNotConfiguredError,
+    LLMRateLimitError,
+    LLMResponse,
+    LLMTimeoutError,
+    LLMUnavailableError,
+)
+from backend.app.genai.llm.factory import get_llm_provider, get_llm_status
+from backend.app.genai.llm.providers import GeminiProvider, OpenAICompatibleProvider
+from backend.app.genai.rag.pipeline import RAGPipeline
+from backend.app.main import app
+from backend.app.models.document import DocumentRecord
+from backend.app.services.anomaly_service import AnomalyDetectionService
+from backend.app.services.document_validation_service import (
+    DocumentValidationError,
+    DocumentValidationService,
+)
+from backend.app.services.financial_validation_service import FinancialValidationService
+from backend.app.services.ocr_service import OCRService
+
+
+# ---------------------------------------------------------------------------
+# Isolated Test DB Fixture (never pollutes doc_intelligence.db)
+# ---------------------------------------------------------------------------
+@pytest.fixture()
+def test_db(tmp_path):
+    db_file = tmp_path / "test_genai.db"
+    test_engine = create_engine(
+        f"sqlite:///{db_file}",
+        connect_args={"check_same_thread": False},
+    )
+    ensure_schema_migrations(test_engine)
+    TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+    session = TestingSession()
+    try:
+        yield session
+    finally:
+        session.close()
+        test_engine.dispose()
+
+
+@pytest.fixture()
+def api_client(test_db):
+    def override_get_db():
+        try:
+            yield test_db
+        finally:
+            pass
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as client:
+        yield client
+    app.dependency_overrides.clear()
+
+
+class MockLLMProvider(BaseLLMProvider):
+    """Deterministic in-memory LLM provider for offline automated tests."""
+
+    def __init__(self, content: str, fail_with: Exception = None):
+        self._mock_content = content
+        self._fail_with = fail_with
+        self.calls = 0
+        super().__init__(
+            LLMConfig(
+                provider="mock-cloud",
+                model="mock-model-v1",
+                api_key="test-key-not-real",
+                max_retries=1,
+            )
+        )
+
+    def _send_request(self, system_prompt: str, user_prompt: str, json_mode: bool = False, max_tokens: int = 1200) -> LLMResponse:
+        self.calls += 1
+        if self._fail_with is not None:
+            raise self._fail_with
+        return LLMResponse(
+            content=self._mock_content,
+            provider="mock-cloud",
+            model="mock-model-v1",
+            usage={"total_tokens": 42},
+        )
+
+
+def _create_sample_invoice_png() -> bytes:
+    img = Image.new("RGB", (600, 320), color=(255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    draw.text((20, 20), "ACME CLOUD SERVICES INC", fill=(0, 0, 0))
+    draw.text((20, 55), "Invoice Number: INV-9001", fill=(0, 0, 0))
+    draw.text((20, 85), "Invoice Date: 2026-01-15", fill=(0, 0, 0))
+    draw.text((20, 115), "Bill To: Beta Retail Corp", fill=(0, 0, 0))
+    draw.text((20, 155), "Subtotal: $100.00", fill=(0, 0, 0))
+    draw.text((20, 185), "Sales Tax: $10.00", fill=(0, 0, 0))
+    draw.text((20, 215), "Total Amount: $110.00", fill=(0, 0, 0))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _seed_sample_doc(
+    db,
+    name="inv_sample_1.pdf",
+    doc_type="invoice",
+    owner_id="default",
+    total_amount=110.0,
+    tax_amount=10.0,
+    vendor="Acme Supplies",
+    val_status="PASS",
+    pages_text=None,
+) -> DocumentRecord:
+    extracted = {
+        "invoice_number": {"value": "INV-100", "confidence": 0.96},
+        "invoice_date": {"value": "2026-01-10", "confidence": 0.95},
+        "vendor_name": {"value": vendor, "confidence": 0.95},
+        "customer_name": {"value": "Global Buyer LLC", "confidence": 0.94},
+        "currency": {"value": "USD", "confidence": 0.99},
+        "subtotal": {"value": total_amount - tax_amount, "confidence": 0.98},
+        "tax_amount": {"value": tax_amount, "confidence": 0.98},
+        "discount": {"value": 0.0, "confidence": 0.95},
+        "total_amount": {"value": total_amount, "confidence": 0.99},
+        "line_items": [{"description": "Cloud Hosting", "quantity": 1, "unit_price": total_amount - tax_amount, "amount": total_amount - tax_amount}],
+    }
+    checks = [{"name": "invoice_total_check", "status": val_status, "variance": 0.0 if val_status == "PASS" else 25.0}]
+    rec = DocumentRecord(
+        owner_id=owner_id,
+        document_name=name,
+        document_type=doc_type,
+        file_type="application/pdf",
+        file_size=1024,
+        page_count=1,
+        processing_status="PASS",
+        overall_confidence=0.95,
+        file_validation={"file_type": "application/pdf", "is_supported": True, "is_readable": True, "page_count": 1, "status": "PASS"},
+        extracted_data=extracted,
+        validation_results={"checks": checks, "overall_status": val_status, "issues": [] if val_status == "PASS" else ["Total mismatch"]},
+        processing_metadata={"ocr_used": False, "processed_at": "2026-01-10T00:00:00Z", "processing_time_ms": 25},
+        pages_text=pages_text or [{"page_number": 1, "text": f"Invoice from {vendor}. Total Amount USD {total_amount}. Tax USD {tax_amount}.", "ocr_applied": False}],
+    )
+    db.add(rec)
+    db.commit()
+    db.refresh(rec)
+    return rec
+
+
+# ---------------------------------------------------------------------------
+# 1. Document Processing & Validation Tests
+# ---------------------------------------------------------------------------
+def test_document_validation_valid_pdf_and_image():
+    pdf_path = Path("dataset/Dataset/Balance Sheet/Consolidated Balance Sheet 2025.pdf")
+    if pdf_path.exists():
+        res = DocumentValidationService.validate_file(pdf_path.name, pdf_path.read_bytes(), "application/pdf")
+        assert res["status"] == "PASS"
+        assert res["file_type"] == "application/pdf"
+
+    png_bytes = _create_sample_invoice_png()
+    img_res = DocumentValidationService.validate_file("invoice_test.png", png_bytes, "image/png")
+    assert img_res["status"] == "PASS"
+    assert img_res["file_type"] == "image/png"
+
+
+def test_document_validation_invalid_and_corrupted():
+    with pytest.raises(DocumentValidationError) as exc_invalid:
+        DocumentValidationService.validate_file("malware.exe", b"MZ...", "application/octet-stream")
+    assert exc_invalid.value.code == "UNSUPPORTED_FILE_TYPE"
+
+    with pytest.raises(DocumentValidationError) as exc_corrupt:
+        DocumentValidationService.validate_file("broken.pdf", b"%PDF-corrupted-bytes", "application/pdf")
+    assert exc_corrupt.value.code == "CORRUPTED_FILE"
+
+
+def test_ocr_output_on_image():
+    png_bytes = _create_sample_invoice_png()
+    pages = OCRService.extract_text_with_pages(png_bytes, "image/png", "invoice_test.png")
+    assert len(pages) == 1
+    assert pages[0]["ocr_applied"] is True
+    assert "ACME" in pages[0]["text"].upper() or len(pages[0]["lines"]) > 0
+
+
+# ---------------------------------------------------------------------------
+# 2. Deterministic Financial Engine & Multi-Doc Comparison Tests
+# ---------------------------------------------------------------------------
+def test_financial_engine_all_statement_types():
+    validator = FinancialValidationService(tolerance=0.05)
+
+    # Invoice FAIL detection
+    inv_res = validator.validate("invoice", {"subtotal": 100.0, "tax_amount": 10.0, "discount": 0.0, "total_amount": 150.0})
+    assert inv_res["overall_status"] == "FAIL"
+
+    # P&L PASS
+    pnl_res = validator.validate("profit_and_loss", {
+        "periods": ["FY2025"],
+        "revenue": {"FY2025": {"value": 1000.0}},
+        "other_income": {"FY2025": {"value": 50.0}},
+        "total_income": {"FY2025": {"value": 1050.0}},
+        "cost_of_sales": {"FY2025": {"value": 600.0}},
+        "operating_expenses": {"FY2025": {"value": 100.0}},
+        "total_expenditure": {"FY2025": {"value": 700.0}},
+        "profit_before_tax": {"FY2025": {"value": 350.0}},
+    })
+    assert pnl_res["overall_status"] == "PASS"
+
+    # Cash Flow PASS
+    cf_res = validator.validate("cash_flow_statement", {
+        "periods": ["FY2025"],
+        "operating_cash_flow": {"FY2025": {"value": 500.0}},
+        "investing_cash_flow": {"FY2025": {"value": -200.0}},
+        "financing_cash_flow": {"FY2025": {"value": -50.0}},
+        "net_change_in_cash": {"FY2025": {"value": 250.0}},
+        "opening_cash": {"FY2025": {"value": 100.0}},
+        "closing_cash": {"FY2025": {"value": 350.0}},
+    })
+    assert cf_res["overall_status"] == "PASS"
+
+    # Deterministic Analyzer Ratios
+    analyzer = DeterministicFinancialAnalyzer()
+    bs_analysis = analyzer.analyze("balance_sheet", {
+        "periods": ["FY2025"],
+        "total_assets": {"FY2025": {"value": 1000.0}},
+        "total_liabilities": {"FY2025": {"value": 400.0}},
+        "total_equity": {"FY2025": {"value": 600.0}},
+    })
+    ratio_names = {r["name"] for r in bs_analysis["ratios"]}
+    assert "debt_to_equity_ratio_FY2025" in ratio_names
+    assert "equity_to_assets_percent_FY2025" in ratio_names
+
+
+def test_deterministic_multi_document_comparison(test_db):
+    d1 = _seed_sample_doc(test_db, name="inv_a.pdf", total_amount=110.0, tax_amount=10.0)
+    d2 = _seed_sample_doc(test_db, name="inv_b.pdf", total_amount=220.0, tax_amount=20.0)
+
+    service = MultiDocumentComparisonService()
+    res = service.compare_documents(test_db, [d1.id, d2.id], owner_id="default", include_llm_explanation=False)
+    rows = {r["metric"]: r for r in res["deterministic_comparison"]["metric_comparisons"]}
+    assert rows["total_amount"]["absolute_difference"] == 110.0
+    assert rows["total_amount"]["percent_change"] == 100.0
+
+
+# ---------------------------------------------------------------------------
+# 3. GenAI LLM Configuration, Parsing, Timeout & Fallback Tests
+# ---------------------------------------------------------------------------
+def test_llm_missing_api_key_handling(monkeypatch):
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "auto")
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "")
+    monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", "")
+    monkeypatch.setattr(settings, "OPENROUTER_API_KEY", "")
+
+    status = get_llm_status()
+    assert status["configured"] is False
+    assert "GEMINI_API_KEY" in status["setup_message"]
+
+    with pytest.raises(LLMNotConfiguredError):
+        get_llm_provider()
+
+
+def test_llm_response_parsing_and_invalid_output():
+    # Markdown-fenced valid JSON
+    fenced = '```json\n{"executive_summary": "Valid summary.", "key_fields": {"total": 100}, "observations": [], "missing_fields": [], "validation_note": "PASS", "citations": ["doc.pdf p.1"]}\n```'
+    provider = MockLLMProvider(fenced)
+    from backend.app.genai.summarization.summarizer import DocumentSummarySchema
+    parsed, _ = provider.generate_structured("sys", "usr", DocumentSummarySchema)
+    assert parsed.executive_summary == "Valid summary."
+
+    # Invalid non-JSON output
+    bad_provider = MockLLMProvider("Sorry, I cannot return JSON right now.")
+    with pytest.raises(LLMInvalidResponseError):
+        bad_provider.generate_structured("sys", "usr", DocumentSummarySchema)
+
+
+def test_llm_timeout_and_retry_failure():
+    # Timeout triggers bounded retries (1 initial + 1 retry = 2 calls)
+    timeout_provider = MockLLMProvider("", fail_with=LLMTimeoutError("Timed out"))
+    with pytest.raises(LLMTimeoutError):
+        timeout_provider.generate("sys", "usr")
+    assert timeout_provider.calls == 2
+
+    # Rate limit triggers retry then raises
+    rl_provider = MockLLMProvider("", fail_with=LLMRateLimitError("429"))
+    with pytest.raises(LLMRateLimitError):
+        rl_provider.generate("sys", "usr")
+    assert rl_provider.calls == 2
+
+    # Real GeminiProvider timeout via mocked httpx.Client.post
+    gem = GeminiProvider(LLMConfig(provider="gemini", model="gemini-3.5-flash-lite", api_key="dummy", max_retries=0))
+    with patch("httpx.Client.post", side_effect=httpx.TimeoutException("read timeout")):
+        with pytest.raises(LLMTimeoutError):
+            gem.generate("sys", "usr")
+
+
+# ---------------------------------------------------------------------------
+# 4. RAG Chunking, Embeddings, Retrieval & Scoping Tests
+# ---------------------------------------------------------------------------
+def test_rag_chunking_embeddings_retrieval_and_no_match(test_db):
+    chunker = DocumentChunker(chunk_size=200, chunk_overlap=40)
+    pages = [{"page_number": 1, "text": "Revenue for FY2025 was 450,000 USD. Operating expenses totaled 210,000 USD. " * 4}]
+    chunks = chunker.chunk_document("doc-1", "pnl_2025.pdf", "profit_and_loss", pages, owner_id="userA")
+    assert len(chunks) >= 2
+    assert all(c.page_number == 1 and c.owner_id == "userA" for c in chunks)
+
+    embedder = EmbeddingService()
+    vecs = embedder.embed_texts(["Total revenue is 450000 USD", "Operating expenses"])
+    assert len(vecs) == 2
+    assert len(vecs[0]) == 384
+
+    doc = _seed_sample_doc(
+        test_db,
+        name="hdfc_bs_test.pdf",
+        doc_type="balance_sheet",
+        owner_id="userA",
+        pages_text=[{"page_number": 1, "text": "HDFC Bank Limited Consolidated Balance Sheet. Total Assets as at March 31, 2025: 4,392,417.42 crore INR.", "ocr_applied": True}],
+    )
+    rag = RAGPipeline()
+    indexed = rag.index_document(test_db, doc, doc.pages_text)
+    assert indexed >= 1
+
+    # Relevant search for owner userA succeeds with source reference
+    hits = rag.retrieve(test_db, "What are the total assets for HDFC Bank?", owner_id="userA", min_score=0.1)
+    assert len(hits) >= 1
+    assert hits[0].document_name == "hdfc_bs_test.pdf"
+    assert hits[0].page_number == 1
+
+    # Different owner cannot access userA's chunks
+    other_hits = rag.retrieve(test_db, "HDFC Bank total assets", owner_id="userB", min_score=0.1)
+    assert other_hits == []
+
+    # High relevance threshold -> no relevant document found
+    ans = rag.answer_question(test_db, "Unrelated quantum astrophysics question", owner_id="userA", min_score=0.99)
+    assert ans["answered_from_context"] is False
+    assert ans["sources"] == []
+
+
+# ---------------------------------------------------------------------------
+# 5. ML Anomaly Detection & LangGraph Agentic AI Tests
+# ---------------------------------------------------------------------------
+def test_ml_isolation_forest_insufficient_and_sufficient(test_db):
+    ml = AnomalyDetectionService()
+    # Insufficient data (< 5 docs)
+    _seed_sample_doc(test_db, name="only_one.pdf", total_amount=100.0)
+    res_low = ml.analyze_corpus(test_db, owner_id="default")
+    assert res_low["status"] == "insufficient_data"
+    assert "NOT proof of fraud" in res_low["disclaimer"]
+
+    # Add 5 more normal docs + 1 extreme outlier
+    for i in range(5):
+        _seed_sample_doc(test_db, name=f"norm_{i}.pdf", total_amount=100.0 + i * 5, tax_amount=10.0)
+    outlier = _seed_sample_doc(test_db, name="huge_outlier.pdf", total_amount=950000.0, tax_amount=10.0, val_status="FAIL")
+
+    res_ok = ml.analyze_corpus(test_db, owner_id="default", target_document_id=outlier.id)
+    assert res_ok["status"] == "analyzed"
+    assert res_ok["sample_count"] == 7
+    assert res_ok["target_result"] is not None
+    assert "anomaly_score" in res_ok["target_result"]
+    assert res_ok["target_result"]["is_anomaly"] is True
+
+
+def test_langgraph_agent_workflow_execution_and_hitl(test_db):
+    bad_doc = _seed_sample_doc(test_db, name="failing_inv.pdf", total_amount=500.0, tax_amount=10.0, val_status="FAIL")
+    # Introduce a real arithmetic mismatch so ValidationAgent triggers FAIL & HITL review
+    bad_extracted = dict(bad_doc.extracted_data)
+    bad_extracted["subtotal"] = {"value": 400.0, "confidence": 0.98}
+    bad_doc.extracted_data = bad_extracted
+    test_db.commit()
+    mock_agent_json = json.dumps({
+        "analysis_summary": "Validation failed on failing_inv.pdf due to invoice total variance.",
+        "findings": ["invoice_total_check failed"],
+        "recommendations": ["Verify tax and line items manually"],
+        "citations": ["failing_inv.pdf p.1"],
+    })
+    mock_provider = MockLLMProvider(mock_agent_json)
+
+    with patch("backend.app.agents.workflow.get_llm_provider", return_value=mock_provider):
+        wf = FinancialAgentWorkflow(test_db)
+        run = wf.run(
+            request_text="Audit failing_inv.pdf for discrepancies",
+            document_ids=[bad_doc.id],
+            owner_id="default",
+        )
+
+    assert run["status"] == "NEEDS_REVIEW"
+    assert run["human_review_required"] is True
+    assert run["human_review_status"] == "PENDING"
+    assert any(l.get("agent") == "SupervisorAgent" for l in run["logs"])
+    assert any(l.get("tool") == "validate_financials" and l.get("status") == "SUCCESS" for l in run["logs"])
+    assert "failing_inv.pdf" in run["report"]["financial_analysis"]["analysis_summary"]
+
+    # Human-in-the-Loop approval
+    reviewed = FinancialAgentWorkflow.submit_human_review(
+        test_db, run["run_id"], owner_id="default", decision="APPROVED", notes="Verified discrepancy"
+    )
+    assert reviewed["status"] == "COMPLETED"
+    assert reviewed["human_review_status"] == "APPROVED"
+
+
+def test_langgraph_error_handling_no_docs(test_db):
+    wf = FinancialAgentWorkflow(test_db)
+    run = wf.run(request_text="Analyze missing docs", document_ids=["nonexistent-id"], owner_id="default")
+    assert run["status"] == "FAILED"
+    assert run["human_review_required"] is True
+
+
+# ---------------------------------------------------------------------------
+# 6. End-to-End FastAPI Endpoint Tests (Mocked LLM)
+# ---------------------------------------------------------------------------
+def test_api_endpoints_end_to_end(api_client, test_db):
+    # Health & GenAI status
+    assert api_client.get("/health").status_code == 200
+    status_res = api_client.get("/api/v1/genai/status")
+    assert status_res.status_code == 200
+    assert "configured" in status_res.json()
+
+    # Upload real generated invoice image
+    png_bytes = _create_sample_invoice_png()
+    up_res = api_client.post(
+        "/api/v1/documents/process",
+        files={"file": ("e2e_invoice.png", png_bytes, "image/png")},
+        data={"document_type": "invoice"},
+    )
+    assert up_res.status_code == 200
+    doc_id = up_res.json()["document_id"]
+    assert up_res.json()["processing_metadata"]["rag_chunks_indexed"] >= 1
+
+    # Retrieve document
+    get_res = api_client.get("/api/v1/documents/e2e_invoice.png")
+    assert get_res.status_code == 200
+
+    # Summary endpoint with mocked LLM
+    summary_mock = MockLLMProvider(json.dumps({
+        "executive_summary": "Invoice INV-9001 from ACME CLOUD SERVICES INC for $110.00.",
+        "key_fields": {"vendor": "ACME CLOUD SERVICES INC", "total_amount": 110.0},
+        "observations": ["Tax is 10.00"],
+        "missing_fields": [],
+        "validation_note": "PASS",
+        "citations": ["e2e_invoice.png p.1"],
+    }))
+    with patch("backend.app.genai.summarization.summarizer.get_llm_provider", return_value=summary_mock):
+        sum_res = api_client.post(f"/api/v1/documents/{doc_id}/summarize", json={"force_refresh": True})
+    assert sum_res.status_code == 200
+    assert "INV-9001" in sum_res.json()["executive_summary"]
+
+    # Q&A endpoint with mocked LLM
+    qa_mock = MockLLMProvider(json.dumps({
+        "answer": "The invoice total is $110.00 [e2e_invoice.png, p.1].",
+        "answered_from_context": True,
+        "missing_information": [],
+        "cited_sources": [{"document_name": "e2e_invoice.png", "page_number": 1, "excerpt": "Total Amount: $110.00"}],
+    }))
+    with patch("backend.app.genai.rag.pipeline.get_llm_provider", return_value=qa_mock):
+        qa_res = api_client.post("/api/v1/qa/ask", json={"question": "What is the total amount?", "document_ids": [doc_id]})
+    assert qa_res.status_code == 200
+    qa_data = qa_res.json()
+    assert "$110.00" in qa_data["answer"]
+    assert len(qa_data["sources"]) >= 1
+    assert qa_data["sources"][0]["document_name"] == "e2e_invoice.png"
+
+    # Compare endpoint
+    d2 = _seed_sample_doc(test_db, name="e2e_inv_2.pdf", total_amount=220.0, tax_amount=20.0)
+    cmp_res = api_client.post("/api/v1/documents/compare", json={"document_ids": [doc_id, d2.id], "include_llm_explanation": False})
+    assert cmp_res.status_code == 200
+    assert "metric_comparisons" in cmp_res.json()["deterministic_comparison"]
+
+    # Agent endpoint
+    agent_mock = MockLLMProvider(json.dumps({
+        "analysis_summary": "Audit complete.",
+        "findings": ["Checked invoice"],
+        "recommendations": ["No issues"],
+        "citations": ["e2e_invoice.png p.1"],
+    }))
+    with patch("backend.app.agents.workflow.get_llm_provider", return_value=agent_mock):
+        ag_res = api_client.post("/api/v1/agents/analyze", json={"request_text": "Audit this invoice", "document_ids": [doc_id]})
+    assert ag_res.status_code == 200
+    assert ag_res.json()["status"] in ("COMPLETED", "NEEDS_REVIEW")
+
+    # Cleanup test upload artifact
+    uploaded_test_file = Path("storage/uploads/e2e_invoice.png")
+    if uploaded_test_file.exists():
+        uploaded_test_file.unlink()

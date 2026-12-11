@@ -31,15 +31,16 @@ def main():
 
     port = int(os.getenv("PORT", 8000))
     host = os.getenv("HOST", "0.0.0.0")
+    display_host = "127.0.0.1" if host == "0.0.0.0" else host
 
     print("\n" + "=" * 70)
     print(" [DOC-INTEL] Intelligent Document Extraction & Financial Validation Platform")
     print("=" * 70)
-    print(f" * Dashboard UI:      http://{host}:{port}/")
-    print(f" * Swagger API Docs:  http://{host}:{port}/docs")
-    print(f" * ReDoc API Docs:    http://{host}:{port}/redoc")
-    print(f" * Health Check:      http://{host}:{port}/health")
-    print(f" * Process API:       http://{host}:{port}{settings.API_V1_PREFIX}/documents/process")
+    print(f" * Dashboard UI:      http://{display_host}:{port}/")
+    print(f" * Swagger API Docs:  http://{display_host}:{port}/docs")
+    print(f" * ReDoc API Docs:    http://{display_host}:{port}/redoc")
+    print(f" * Health Check:      http://{display_host}:{port}/health")
+    print(f" * Process API:       http://{display_host}:{port}{settings.API_V1_PREFIX}/documents/process")
     print("=" * 70 + "\n")
 
     uvicorn.run(

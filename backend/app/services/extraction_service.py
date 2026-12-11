@@ -406,7 +406,7 @@ class ExtractionService:
                         cap_liab_nums = above[-len(periods):]
                         cap_liab_ev = {"source_text": f"Subtotal before ASSETS ({above[-len(periods)]})", "page_number": page}
 
-                if "contingent liabilities" in line_low or "bills for collection" in line_low:
+                if "contingent liabil" in line_low or "bills for collection" in line_low:
                     above = []
                     for b_idx in range(idx - 1, max(0, idx - 5), -1):
                         n = ExtractionService._extract_numbers_from_line(lines_with_page[b_idx][0])
@@ -838,9 +838,9 @@ class ExtractionService:
             elif clean.startswith("-"):
                 is_neg = True
                 clean = clean[1:].strip()
-            # Handle European comma decimal: e.g. 126,27 or 138,90
+            # Handle European comma decimal or OCR decimal misread (e.g. 126,27 or 4,392,417,42)
             if re.search(r'\d+,\d{2}$', clean) and "." not in clean:
-                clean = clean.replace(",", ".")
+                clean = re.sub(r',(\d{2})$', r'.\1', clean).replace(",", "").strip()
             else:
                 clean = clean.replace(",", "").strip()
             clean = clean.rstrip(".").strip()

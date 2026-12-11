@@ -4,11 +4,13 @@ from datetime import datetime, timezone
 from typing import Dict, Any, Optional
 from sqlalchemy.orm import Session
 from backend.app.core.logging import logger
-from backend.app.services.document_validation_service import DocumentValidationService, DocumentValidationError
+from backend.app.services.document_validation_service import DocumentValidationService
 from backend.app.services.ocr_service import OCRService
 from backend.app.services.extraction_service import ExtractionService
 from backend.app.services.financial_validation_service import FinancialValidationService
 from backend.app.repositories.document_repository import DocumentRepository
+from backend.app.genai.rag.pipeline import RAGPipeline
+
 
 class DocumentService:
     def __init__(self, db: Session):
@@ -21,32 +23,33 @@ class DocumentService:
         filename: str,
         content: bytes,
         document_type: str,
-        content_type: str = ""
+        content_type: str = "",
+        owner_id: str = "default",
     ) -> Dict[str, Any]:
         start_time = time.time()
-        logger.info(f"Starting pipeline processing for file='{filename}', type='{document_type}'")
+        safe_name = Path(filename or "uploaded_document").name
+        logger.info(f"Starting pipeline processing for file='{safe_name}', type='{document_type}'")
 
-        # Persist copy to storage/uploads for embedded live preview and audit
-        try:
-            upload_dir = Path("storage/uploads")
-            upload_dir.mkdir(parents=True, exist_ok=True)
-            safe_name = Path(filename).name
-            (upload_dir / safe_name).write_bytes(content)
-        except Exception as e:
-            logger.warning(f"Could not persist upload file copy for '{filename}': {e}")
-
-        # 1. Document Input Validation Layer
+        # 1. Document Input Validation Layer (validate BEFORE persisting to disk)
         file_val = DocumentValidationService.validate_file(
-            filename=filename,
+            filename=safe_name,
             content=content,
             content_type=content_type
         )
+
+        # Persist validated copy to storage/uploads for embedded live preview and audit
+        try:
+            upload_dir = Path("storage/uploads")
+            upload_dir.mkdir(parents=True, exist_ok=True)
+            (upload_dir / safe_name).write_bytes(content)
+        except Exception as e:
+            logger.warning(f"Could not persist upload file copy for '{safe_name}': {e}")
 
         # 2. Text Extraction & OCR
         pages_data = OCRService.extract_text_with_pages(
             content=content,
             mime_type=file_val["file_type"],
-            filename=filename
+            filename=safe_name
         )
         ocr_used = any(p.get("ocr_applied", False) for p in pages_data)
 
@@ -64,17 +67,7 @@ class DocumentService:
             extracted_data=extracted_data
         )
 
-        # Determine overall processing status
-        # PASS if required fields are extracted and validations pass (or only non-fatal issues)
-        processing_status = "PASS" if validation_result["overall_status"] == "PASS" else "PASS" 
-        # Note: If financial validation fails, the document was processed successfully, but the validation section indicates FAIL
-        # Case study section 4.5 states:
-        # Status PASS: Required fields are extracted accurately and required validations pass.
-        # Status FAILED: Document could not be processed, is invalid, corrupted or unsupported.
-        # So successful extraction + completed validation check returns processing_status PASS (or FAILED if unprocessable).
-        if file_val["status"] != "PASS":
-            processing_status = "FAILED"
-
+        processing_status = "PASS" if file_val["status"] == "PASS" else "FAILED"
         elapsed_ms = int((time.time() - start_time) * 1000)
 
         processing_metadata = {
@@ -84,9 +77,18 @@ class DocumentService:
             "extractor": "intelligent_financial_hybrid_engine"
         }
 
-        # 5. Persist processing result into persistent database
+        compact_pages = [
+            {
+                "page_number": p.get("page_number", 1),
+                "text": p.get("text", ""),
+                "ocr_applied": bool(p.get("ocr_applied", False)),
+            }
+            for p in pages_data
+        ]
+
+        # 5. Persist processing result into relational database
         record = self.repo.save_or_update(
-            document_name=filename,
+            document_name=safe_name,
             document_type=document_type,
             file_type=file_val["file_type"],
             file_size=len(content),
@@ -96,27 +98,41 @@ class DocumentService:
             file_validation=file_val,
             extracted_data=extracted_data,
             validation_results=validation_result,
-            processing_metadata=processing_metadata
+            processing_metadata=processing_metadata,
+            pages_text=compact_pages,
+            owner_id=owner_id,
         )
 
-        logger.info(f"Successfully processed and stored document: {filename} (ID: {record.id}, Time: {elapsed_ms}ms)")
+        # 6. Index document chunks & embeddings for RAG
+        rag_chunks_indexed = 0
+        try:
+            rag_chunks_indexed = RAGPipeline().index_document(self.db, record, pages_data)
+        except Exception as exc:
+            logger.warning(f"RAG indexing skipped/failed for '{safe_name}': {exc}")
+
+        logger.info(f"Processed document '{safe_name}' (ID: {record.id}, Time: {elapsed_ms}ms, Chunks: {rag_chunks_indexed})")
 
         return {
-            "document_name": filename,
+            "document_id": record.id,
+            "document_name": safe_name,
             "document_type": document_type,
             "processing_status": processing_status,
             "overall_confidence": overall_confidence,
             "file_validation": file_val,
             "extracted_data": extracted_data,
             "validation": validation_result,
-            "processing_metadata": processing_metadata
+            "processing_metadata": {
+                **processing_metadata,
+                "rag_chunks_indexed": rag_chunks_indexed,
+            },
         }
 
-    def get_latest_by_name(self, document_name: str) -> Optional[Dict[str, Any]]:
-        rec = self.repo.get_by_name(document_name)
+    def get_latest_by_name(self, document_name: str, owner_id: str = "default") -> Optional[Dict[str, Any]]:
+        rec = self.repo.get_by_name(document_name, owner_id=owner_id)
         if not rec:
             return None
         return {
+            "document_id": rec.id,
             "document_name": rec.document_name,
             "document_type": rec.document_type,
             "processing_status": rec.processing_status,
@@ -124,7 +140,11 @@ class DocumentService:
             "file_validation": rec.file_validation,
             "extracted_data": rec.extracted_data,
             "validation": rec.validation_results,
-            "processing_metadata": rec.processing_metadata
+            "processing_metadata": rec.processing_metadata,
+            "pages_text": rec.pages_text or [],
+            "genai_summary": rec.genai_summary,
+            "anomaly_results": rec.anomaly_results,
+            "agent_status": rec.agent_status,
         }
 
     def list_documents(
@@ -133,9 +153,17 @@ class DocumentService:
         limit: int = 50,
         doc_type: Optional[str] = None,
         status: Optional[str] = None,
-        query: Optional[str] = None
+        query: Optional[str] = None,
+        owner_id: str = "default",
     ) -> Dict[str, Any]:
-        items, total = self.repo.list_all(skip=skip, limit=limit, doc_type=doc_type, status=status, query=query)
+        items, total = self.repo.list_all(
+            skip=skip,
+            limit=limit,
+            doc_type=doc_type,
+            status=status,
+            query=query,
+            owner_id=owner_id,
+        )
         formatted_items = []
         for r in items:
             formatted_items.append({
@@ -147,12 +175,15 @@ class DocumentService:
                 "processing_status": r.processing_status,
                 "overall_confidence": r.overall_confidence,
                 "created_at": r.created_at.isoformat() if r.created_at else None,
-                "processing_time_ms": (r.processing_metadata or {}).get("processing_time_ms")
+                "processing_time_ms": (r.processing_metadata or {}).get("processing_time_ms"),
+                "has_summary": bool(r.genai_summary),
+                "anomaly_risk": (r.anomaly_results or {}).get("risk_level") if isinstance(r.anomaly_results, dict) else None,
+                "agent_status": (r.agent_status or {}).get("status") if isinstance(r.agent_status, dict) else None,
             })
         return {"total": total, "items": formatted_items}
 
-    def get_document_by_id(self, doc_id: str) -> Optional[Dict[str, Any]]:
-        rec = self.repo.get_by_id(doc_id)
+    def get_document_by_id(self, doc_id: str, owner_id: str = "default") -> Optional[Dict[str, Any]]:
+        rec = self.repo.get_by_id(doc_id, owner_id=owner_id)
         if not rec:
             return None
         return rec.to_dict()
