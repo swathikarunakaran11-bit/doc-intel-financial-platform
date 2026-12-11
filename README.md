@@ -11,9 +11,23 @@ license: mit
 
 # ⚡ DocIntel GenAI 2.0 — Agentic Financial Document Intelligence Platform
 
+[![GitHub Repository](https://img.shields.io/badge/GitHub-doc--intel--financial--platform-181717?logo=github)](https://github.com/swathikarunakaran11-bit/doc-intel-financial-platform)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-DocIntel%20GenAI%202.0-10b981)](https://toilet-accessible-social-tee.trycloudflare.com/)
+[![Swagger Docs](https://img.shields.io/badge/API%20Docs-Swagger%20UI-6366f1)](https://toilet-accessible-social-tee.trycloudflare.com/docs)
+
 An **Agentic AI & GenAI-powered Financial Document Intelligence Platform** built for automated ingestion, RapidOCR extraction, grounded RAG Q&A with citations, deterministic Python financial validation, Scikit-learn Isolation Forest anomaly detection, and stateful LangGraph multi-agent workflows across **Invoices**, **Balance Sheets**, **Profit & Loss Statements**, and **Cash Flow Statements**.
 
 Engineered specifically to run on **CPU-only hardware** (cloud LLM APIs + local CPU `all-MiniLM-L6-v2` embeddings + ONNX RapidOCR).
+
+---
+
+## 🌐 Live Project Links
+
+- **Live Demo Dashboard**: https://toilet-accessible-social-tee.trycloudflare.com/ *(Cloudflare Quick Tunnel — active while host server is running)*
+- **Live Swagger API Docs**: https://toilet-accessible-social-tee.trycloudflare.com/docs
+- **Live Health Check**: https://toilet-accessible-social-tee.trycloudflare.com/health
+- **GitHub Repository**: https://github.com/swathikarunakaran11-bit/doc-intel-financial-platform
+- **Local Development URL**: `http://127.0.0.1:8000/` (`py -3.13 run.py`)
 
 ---
 
