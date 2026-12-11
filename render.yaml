@@ -2,6 +2,7 @@ services:
   doc-intel-financial-platform:
     type: web
     runtime: docker
+    dockerfilePath: ./Dockerfile.render
     plan: free
     healthCheckPath: /health
     envVars:
@@ -16,6 +17,6 @@ services:
       - key: DATABASE_URL
         value: sqlite:///./doc_intelligence.db
       - key: EMBEDDING_MODEL
-        value: all-MiniLM-L6-v2
+        value: hashed-ngram-384d
       - key: RAG_MIN_SCORE
         value: "0.25"

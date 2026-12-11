@@ -25,6 +25,11 @@ class EmbeddingService:
         with EmbeddingService._lock:
             if EmbeddingService._model is not None or EmbeddingService._use_fallback:
                 return
+            if self.requested_model == "hashed-ngram-384d":
+                EmbeddingService._use_fallback = True
+                EmbeddingService._model_name = "hashed-ngram-384d"
+                logger.info("Using lightweight CPU embedding mode: hashed-ngram-384d")
+                return
             try:
                 from sentence_transformers import SentenceTransformer
 
