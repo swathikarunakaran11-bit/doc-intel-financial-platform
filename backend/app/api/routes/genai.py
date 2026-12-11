@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from backend.app.core.database import get_db
+from backend.app.core.logging import logger
 from backend.app.core.security import get_current_owner
 from backend.app.genai.financial_analysis.calculator import DeterministicFinancialAnalyzer
 from backend.app.genai.financial_analysis.comparison import MultiDocumentComparisonService
@@ -124,7 +125,14 @@ def summarize_document(
             force_refresh=payload.force_refresh,
         )
     except LLMError as exc:
+        logger.warning(f"Summarize LLM error ({exc.code}): {exc.message}")
         return _llm_error_response(exc)
+    except Exception as exc:
+        logger.error(f"Unexpected summarization error: {exc}", exc_info=True)
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"error": {"code": "SUMMARIZATION_ERROR", "message": f"Failed to summarize document: {str(exc)[:200]}"}},
+        )
 
 
 @router.post(
@@ -145,7 +153,14 @@ def explain_discrepancies(
     try:
         return DiscrepancyExplanationService().explain(record)
     except LLMError as exc:
+        logger.warning(f"Explain discrepancies LLM error ({exc.code}): {exc.message}")
         return _llm_error_response(exc)
+    except Exception as exc:
+        logger.error(f"Unexpected discrepancy explanation error: {exc}", exc_info=True)
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"error": {"code": "EXPLANATION_ERROR", "message": f"Failed to explain discrepancies: {str(exc)[:200]}"}},
+        )
 
 
 @router.get(
@@ -195,7 +210,14 @@ def ask_question(
             document_ids=payload.document_ids,
         )
     except LLMError as exc:
+        logger.warning(f"Q&A LLM error ({exc.code}): {exc.message}")
         return _llm_error_response(exc)
+    except Exception as exc:
+        logger.error(f"Unexpected Q&A error: {exc}", exc_info=True)
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"error": {"code": "QA_ERROR", "message": f"Question answering failed: {str(exc)[:200]}"}},
+        )
 
 
 @router.get(

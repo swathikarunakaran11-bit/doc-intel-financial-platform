@@ -1,11 +1,41 @@
-import os
+import gc
 from io import BytesIO
+from threading import Lock
 from typing import List, Dict, Any, Optional
-from pypdf import PdfReader
+
 from PIL import Image
+
+from backend.app.core.config import settings
 from backend.app.core.logging import logger
 
+
+class OCRProcessingError(Exception):
+    """Raised when PDF/image OCR fails in a non-recoverable manner."""
+
+    def __init__(self, message: str, code: str = "OCR_PROCESSING_ERROR", status_code: int = 422):
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.status_code = status_code
+
+
 class OCRService:
+    _rapidocr_lock = Lock()
+    _rapidocr_engine: Optional[Any] = None
+
+    @classmethod
+    def _get_rapidocr_engine(cls):
+        """Lazily initialize and reuse a single RapidOCR ONNX instance to keep RAM under 512 MB."""
+        if cls._rapidocr_engine is not None:
+            return cls._rapidocr_engine
+        with cls._rapidocr_lock:
+            if cls._rapidocr_engine is None:
+                from rapidocr_onnxruntime import RapidOCR
+
+                cls._rapidocr_engine = RapidOCR()
+                logger.info("Initialized singleton RapidOCR ONNX engine.")
+        return cls._rapidocr_engine
+
     @staticmethod
     def extract_text_with_pages(
         content: bytes,
@@ -16,42 +46,42 @@ class OCRService:
         Extracts text from PDF or images, segmenting by page number.
         Returns a list of dicts: [{'page_number': 1, 'text': '...', 'lines': [...]}]
         """
-        pages_data = []
+        pages_data: List[Dict[str, Any]] = []
 
         if mime_type == "application/pdf":
             try:
-                reader = PdfReader(BytesIO(content))
-                for idx, page in enumerate(reader.pages):
-                    page_num = idx + 1
-                    raw_text = page.extract_text() or ""
-                    # Normalize lines
-                    lines = [line.strip() for line in raw_text.splitlines() if line.strip()]
-                    pages_data.append({
-                        "page_number": page_num,
-                        "text": raw_text.strip(),
-                        "lines": lines,
-                        "ocr_applied": False
-                    })
+                from pypdf import PdfReader
+
+                with BytesIO(content) as bio:
+                    reader = PdfReader(bio)
+                    for idx, page in enumerate(reader.pages):
+                        page_num = idx + 1
+                        raw_text = page.extract_text() or ""
+                        lines = [line.strip() for line in raw_text.splitlines() if line.strip()]
+                        pages_data.append({
+                            "page_number": page_num,
+                            "text": raw_text.strip(),
+                            "lines": lines,
+                            "ocr_applied": False
+                        })
                 logger.info(f"Extracted native text from {len(pages_data)} PDF pages of {filename}")
             except Exception as e:
                 logger.warning(f"Native PDF extraction warning for {filename}: {e}")
 
-        # If pages_data is empty or all pages have empty/minimal text (vector-curved or scanned PDF)
         has_sufficient_text = any(len(p.get("text", "").strip()) > 40 for p in pages_data) if pages_data else False
 
         if mime_type == "application/pdf" and not has_sufficient_text:
-            logger.info(f"Applying PDF page rendering and OCR extraction for {filename}")
+            logger.info(f"Applying memory-optimized PDF page rendering and OCR extraction for {filename}")
             pdf_ocr_pages = OCRService._run_pdf_ocr(content, filename)
             if pdf_ocr_pages and any(p.get("text") for p in pdf_ocr_pages):
                 pages_data = pdf_ocr_pages
 
         elif mime_type.startswith("image/"):
-            logger.info(f"Applying image-based OCR / text extraction for {filename}")
+            logger.info(f"Applying memory-optimized image OCR extraction for {filename}")
             ocr_pages = OCRService._run_image_ocr(content, mime_type)
             if ocr_pages:
                 pages_data = ocr_pages
 
-        # Ensure at least one page record
         if not pages_data:
             pages_data = [{
                 "page_number": 1,
@@ -65,85 +95,145 @@ class OCRService:
     @staticmethod
     def _run_pdf_ocr(content: bytes, filename: str = "") -> List[Dict[str, Any]]:
         """
-        Renders PDF pages into images using pypdfium2 and extracts text via RapidOCR.
-        Handles scanned PDFs and vector-outlined text (such as financial annual reports).
+        Renders PDF pages at ~120-140 DPI (capped at 1200px) in grayscale via pypdfium2
+        and extracts text via singleton RapidOCR, freeing buffers and running gc.collect() per page.
         """
-        results = []
+        results: List[Dict[str, Any]] = []
+        pdf = None
         try:
             import pypdfium2 as pdfium
             import numpy as np
-            from rapidocr_onnxruntime import RapidOCR
 
             pdf = pdfium.PdfDocument(content)
-            engine = RapidOCR()
-            num_pages = len(pdf)
+            engine = OCRService._get_rapidocr_engine()
+            num_pages = min(len(pdf), max(1, settings.MAX_PAGE_LIMIT))
 
-            for idx in range(min(num_pages, 5)):  # Process up to 5 pages per pre-flight limit
-                page = pdf[idx]
-                image = page.render(scale=1.0).to_pil()
-                if image.width > 1200 or image.height > 1200:
-                    image.thumbnail((1200, 1200))
-                img_np = np.array(image)
-                ocr_res, _ = engine(img_np)
+            for idx in range(num_pages):
+                page = None
+                bitmap = None
+                pil_img = None
+                img_np = None
+                try:
+                    page = pdf[idx]
+                    page_w, page_h = page.get_size()
+                    # Target ~135 DPI (135/72 = 1.875) while clamping max dimension to 1200px to cap RAM
+                    scale = min(135.0 / 72.0, 1200.0 / max(page_w, page_h, 1.0))
+                    scale = max(0.5, scale)
 
-                lines = []
-                if ocr_res:
-                    lines = [str(item[1]).strip() for item in ocr_res if item and len(item) > 1 and item[1]]
-                
-                results.append({
-                    "page_number": idx + 1,
-                    "text": "\n".join(lines),
-                    "lines": lines,
-                    "ocr_applied": True
-                })
+                    bitmap = page.render(scale=scale)
+                    pil_img = bitmap.to_pil().convert("L")
+                    if pil_img.width > 1200 or pil_img.height > 1200:
+                        pil_img.thumbnail((1200, 1200))
+
+                    img_np = np.array(pil_img)
+                    ocr_res, _ = engine(img_np)
+
+                    lines: List[str] = []
+                    if ocr_res:
+                        lines = [str(item[1]).strip() for item in ocr_res if item and len(item) > 1 and item[1]]
+
+                    results.append({
+                        "page_number": idx + 1,
+                        "text": "\n".join(lines),
+                        "lines": lines,
+                        "ocr_applied": True
+                    })
+                except Exception as page_err:
+                    logger.error(f"PDF page {idx + 1} OCR failed for {filename}: {page_err}")
+                    results.append({
+                        "page_number": idx + 1,
+                        "text": "",
+                        "lines": [],
+                        "ocr_applied": True
+                    })
+                finally:
+                    # Release page and pixel buffers immediately before next page
+                    if img_np is not None:
+                        del img_np
+                    if pil_img is not None:
+                        try:
+                            pil_img.close()
+                        except Exception:
+                            pass
+                        del pil_img
+                    if bitmap is not None:
+                        try:
+                            bitmap.close()
+                        except Exception:
+                            pass
+                        del bitmap
+                    if page is not None:
+                        try:
+                            page.close()
+                        except Exception:
+                            pass
+                        del page
+                    gc.collect()
 
             total_lines = sum(len(r["lines"]) for r in results)
             logger.info(f"RapidOCR PDF extraction succeeded for {filename}: {total_lines} lines across {len(results)} pages.")
             return results
         except Exception as err:
-            logger.warning(f"RapidOCR PDF extraction fallback/failed for {filename}: {err}")
-            return []
+            logger.error(f"RapidOCR PDF extraction failed for {filename}: {err}")
+            raise OCRProcessingError(f"PDF OCR failed for '{filename}': {err}") from err
+        finally:
+            if pdf is not None:
+                try:
+                    pdf.close()
+                except Exception:
+                    pass
+            gc.collect()
 
     @staticmethod
     def _run_image_ocr(content: bytes, mime_type: str) -> List[Dict[str, Any]]:
         """
-        Runs RapidOCR (ONNX Runtime) or falls back to Tesseract.
+        Runs grayscale memory-bounded RapidOCR (ONNX Runtime) with explicit cleanup and gc.collect().
         """
-        results = []
+        results: List[Dict[str, Any]] = []
+        pil_img = None
+        img_np = None
 
-        # 1. Try RapidOCR (high performance, self-contained ONNX engine)
         try:
-            from rapidocr_onnxruntime import RapidOCR
             import numpy as np
-            engine = RapidOCR()
-            try:
-                pil_img = Image.open(BytesIO(content)).convert("RGB")
-                if pil_img.width > 1200 or pil_img.height > 1200:
-                    pil_img.thumbnail((1200, 1200))
-                img_np = np.array(pil_img)
-                ocr_res, _ = engine(img_np)
-            except Exception:
-                ocr_res, _ = engine(content)
 
+            engine = OCRService._get_rapidocr_engine()
+            with BytesIO(content) as bio:
+                with Image.open(bio) as opened:
+                    pil_img = opened.convert("L")
+                    if pil_img.width > 1200 or pil_img.height > 1200:
+                        pil_img.thumbnail((1200, 1200))
+                    img_np = np.array(pil_img)
+
+            ocr_res, _ = engine(img_np)
             if ocr_res:
                 lines = [str(item[1]).strip() for item in ocr_res if item and len(item) > 1 and item[1]]
-                full_text = "\n".join(lines)
                 results.append({
                     "page_number": 1,
-                    "text": full_text,
+                    "text": "\n".join(lines),
                     "lines": lines,
                     "ocr_applied": True
                 })
                 logger.info(f"Successfully executed RapidOCR: extracted {len(lines)} lines.")
                 return results
         except Exception as r_err:
-            logger.info(f"RapidOCR fallback or failed: {r_err}")
+            logger.error(f"RapidOCR image extraction failed: {r_err}")
+        finally:
+            if img_np is not None:
+                del img_np
+            if pil_img is not None:
+                try:
+                    pil_img.close()
+                except Exception:
+                    pass
+                del pil_img
+            gc.collect()
 
-        # 2. Try Pytesseract
+        # Pytesseract fallback if available
         try:
             import pytesseract
-            img = Image.open(BytesIO(content))
-            text = pytesseract.image_to_string(img)
+            with BytesIO(content) as bio:
+                with Image.open(bio) as img:
+                    text = pytesseract.image_to_string(img.convert("L"))
             lines = [l.strip() for l in text.splitlines() if l.strip()]
             results.append({
                 "page_number": 1,
@@ -155,8 +245,9 @@ class OCRService:
             return results
         except Exception as t_err:
             logger.info(f"Pytesseract not available or failed ({t_err}).")
+        finally:
+            gc.collect()
 
-        # 3. Fallback: Image without external OCR binary
         results.append({
             "page_number": 1,
             "text": "",

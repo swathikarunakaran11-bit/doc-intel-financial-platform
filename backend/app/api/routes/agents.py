@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.agents.workflow import FinancialAgentWorkflow
 from backend.app.core.database import get_db
+from backend.app.core.logging import logger
 from backend.app.core.security import get_current_owner
 from backend.app.models.document import AgentRunRecord
 
@@ -33,12 +34,19 @@ def run_agent_workflow(
     db: Session = Depends(get_db),
     owner_id: str = Depends(get_current_owner),
 ):
-    workflow = FinancialAgentWorkflow(db=db)
-    return workflow.run(
-        request_text=payload.request_text.strip(),
-        document_ids=payload.document_ids or [],
-        owner_id=owner_id,
-    )
+    try:
+        workflow = FinancialAgentWorkflow(db=db)
+        return workflow.run(
+            request_text=payload.request_text.strip(),
+            document_ids=payload.document_ids or [],
+            owner_id=owner_id,
+        )
+    except Exception as exc:
+        logger.error(f"Agent workflow execution error: {exc}", exc_info=True)
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"error": {"code": "AGENT_WORKFLOW_ERROR", "message": f"Agent workflow failed: {str(exc)[:200]}"}},
+        )
 
 
 @router.get(

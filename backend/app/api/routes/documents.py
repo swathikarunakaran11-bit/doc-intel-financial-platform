@@ -7,8 +7,10 @@ from backend.app.core.database import get_db
 from backend.app.core.config import settings
 from backend.app.core.logging import logger
 from backend.app.core.security import get_current_owner
+from backend.app.genai.llm.base import LLMError
 from backend.app.services.document_service import DocumentService
 from backend.app.services.document_validation_service import DocumentValidationError
+from backend.app.services.ocr_service import OCRProcessingError
 from backend.app.schemas.document import (
     ProcessedDocumentResponse,
     DocumentListResponse,
@@ -92,6 +94,28 @@ async def process_document(
                 }
             }
         )
+    except OCRProcessingError as oe:
+        logger.error(f"OCR processing error on '{file.filename}': {oe.code} - {oe.message}")
+        return JSONResponse(
+            status_code=oe.status_code,
+            content={
+                "error": {
+                    "code": oe.code,
+                    "message": oe.message
+                }
+            }
+        )
+    except LLMError as le:
+        logger.warning(f"LLM error during document processing '{file.filename}': {le.code} - {le.message}")
+        return JSONResponse(
+            status_code=le.status_code,
+            content={
+                "error": {
+                    "code": le.code,
+                    "message": le.message
+                }
+            }
+        )
     except Exception as e:
         logger.error(f"Unexpected processing exception on '{file.filename}': {e}", exc_info=True)
         return JSONResponse(
@@ -99,7 +123,7 @@ async def process_document(
             content={
                 "error": {
                     "code": "PROCESSING_ERROR",
-                    "message": "An error occurred while processing the document. Please verify the document format."
+                    "message": f"Document processing failed: {str(e)[:200]}"
                 }
             }
         )

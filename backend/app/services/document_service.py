@@ -1,3 +1,4 @@
+import gc
 import time
 from pathlib import Path
 from datetime import datetime, timezone
@@ -5,7 +6,7 @@ from typing import Dict, Any, Optional
 from sqlalchemy.orm import Session
 from backend.app.core.logging import logger
 from backend.app.services.document_validation_service import DocumentValidationService
-from backend.app.services.ocr_service import OCRService
+from backend.app.services.ocr_service import OCRProcessingError, OCRService
 from backend.app.services.extraction_service import ExtractionService
 from backend.app.services.financial_validation_service import FinancialValidationService
 from backend.app.repositories.document_repository import DocumentRepository
@@ -31,6 +32,7 @@ class DocumentService:
         logger.info(f"Starting pipeline processing for file='{safe_name}', type='{document_type}'")
 
         # 1. Document Input Validation Layer (validate BEFORE persisting to disk)
+        file_size = len(content)
         file_val = DocumentValidationService.validate_file(
             filename=safe_name,
             content=content,
@@ -45,21 +47,32 @@ class DocumentService:
         except Exception as e:
             logger.warning(f"Could not persist upload file copy for '{safe_name}': {e}")
 
-        # 2. Text Extraction & OCR
-        pages_data = OCRService.extract_text_with_pages(
-            content=content,
-            mime_type=file_val["file_type"],
-            filename=safe_name
-        )
+        # 2. Text Extraction & Memory-Bounded OCR
+        try:
+            pages_data = OCRService.extract_text_with_pages(
+                content=content,
+                mime_type=file_val["file_type"],
+                filename=safe_name
+            )
+        except OCRProcessingError:
+            raise
+        except Exception as ocr_exc:
+            logger.error(f"Unexpected OCR failure on '{safe_name}': {ocr_exc}")
+            raise OCRProcessingError(f"OCR processing failed for '{safe_name}': {ocr_exc}") from ocr_exc
+
         ocr_used = any(p.get("ocr_applied", False) for p in pages_data)
 
         # 3. Complete Field & Table Extraction
-        extracted_data, overall_confidence = ExtractionService.extract_document_data(
-            document_type=document_type,
-            pages_data=pages_data,
-            file_bytes=content,
-            mime_type=file_val["file_type"]
-        )
+        try:
+            extracted_data, overall_confidence = ExtractionService.extract_document_data(
+                document_type=document_type,
+                pages_data=pages_data,
+                file_bytes=None,  # Avoid holding duplicate raw PDF bytes during extraction
+                mime_type=file_val["file_type"]
+            )
+        except Exception as ext_exc:
+            logger.error(f"Field extraction error on '{safe_name}': {ext_exc}")
+            raise
 
         # 4. Financial Calculation Validation
         validation_result = self.validator.validate(
@@ -86,12 +99,16 @@ class DocumentService:
             for p in pages_data
         ]
 
+        # Release raw binary content reference promptly
+        del content
+        gc.collect()
+
         # 5. Persist processing result into relational database
         record = self.repo.save_or_update(
             document_name=safe_name,
             document_type=document_type,
             file_type=file_val["file_type"],
-            file_size=len(content),
+            file_size=file_size,
             page_count=file_val["page_count"],
             processing_status=processing_status,
             overall_confidence=overall_confidence,
@@ -109,6 +126,8 @@ class DocumentService:
             rag_chunks_indexed = RAGPipeline().index_document(self.db, record, pages_data)
         except Exception as exc:
             logger.warning(f"RAG indexing skipped/failed for '{safe_name}': {exc}")
+        finally:
+            gc.collect()
 
         logger.info(f"Processed document '{safe_name}' (ID: {record.id}, Time: {elapsed_ms}ms, Chunks: {rag_chunks_indexed})")
 
