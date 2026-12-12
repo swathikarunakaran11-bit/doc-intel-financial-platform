@@ -796,9 +796,12 @@ def test_universal_3_tier_router_vision_retry_and_auto_detection():
         "line_items": [],
         "citations": {"vendor_name": "SHANKAR ENTERPRISES", "invoice_number": "Invoice No: SCI/25-26/3331"},
     })
+    pdf_buf = io.BytesIO()
+    img.save(pdf_buf, format="PDF")
+    pdf_bytes = pdf_buf.getvalue()
     mock_retry_llm = MockLLMProvider(responses=[pass1_bad, pass2_healed])
     with patch("backend.app.services.extraction_service.get_llm_provider", return_value=mock_retry_llm):
-        ext, _ = ExtractionService.extract_document_data("auto", pages_data, file_bytes=webp_bytes, mime_type="image/webp")
+        ext, _ = ExtractionService.extract_document_data("auto", pages_data, file_bytes=pdf_bytes, mime_type="application/pdf")
 
     assert mock_retry_llm.calls == 2
     assert mock_retry_llm.images_seen[0] is None
@@ -818,3 +821,67 @@ def test_universal_3_tier_router_vision_retry_and_auto_detection():
     assert mock_vision_first.calls == 1
     assert mock_vision_first.images_seen[0] is not None
     assert ext2["currency"]["value"] == "INR"
+
+
+def test_image_direct_vision_and_single_digit_decimal_guardrail():
+    from backend.app.services.extraction_service import ExtractionService
+    from backend.app.services.financial_validation_service import FinancialValidationService
+
+    # 1. Image upload ALWAYS sends compressed image directly to Vision without relying on RapidOCR text
+    img = Image.new("RGB", (600, 400), "white")
+    ImageDraw.Draw(img).text((20, 20), "AMANO MALAYSIA SDN BHD\nTotal RM 3.00", fill="black")
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+    jpg_bytes = buf.getvalue()
+
+    noisy_ocr = [{"page_number": 1, "text": "GARBAGE OCR QTY 2 TABLE 5", "lines": ["GARBAGE OCR QTY 2 TABLE 5"], "ocr_applied": True, "ocr_confidence": 0.99}]
+    amano_vision_json = json.dumps({
+        "vendor_name": "AMANO MALAYSIA SDN BHD",
+        "invoice_number": "0002300417000148",
+        "invoice_date": "2017-04-30",
+        "currency": "MYR",
+        "subtotal": 2.83,
+        "tax_amount": 0.17,
+        "round_off": 0.0,
+        "total_amount": 3.00,
+        "citations": {"total_amount": "Total RM 3.00", "vendor_name": "AMANO MALAYSIA SDN BHD"},
+    })
+    mock_vis = MockLLMProvider(content=amano_vision_json)
+    with patch("backend.app.services.extraction_service.get_llm_provider", return_value=mock_vis):
+        ext, _ = ExtractionService.extract_document_data("invoice", noisy_ocr, file_bytes=jpg_bytes, mime_type="image/jpeg")
+
+    assert mock_vis.calls == 1
+    assert mock_vis.images_seen[0] is not None
+    assert ext["vendor_name"]["value"] == "AMANO MALAYSIA SDN BHD"
+    assert ext["invoice_number"]["value"] == "0002300417000148"
+    assert ext["currency"]["value"] == "MYR"
+    assert ext["subtotal"]["value"] == 2.83
+    assert ext["tax_amount"]["value"] == 0.17
+    assert ext["total_amount"]["value"] == 3.0
+    assert FinancialValidationService().validate("invoice", ext)["overall_status"] == "PASS"
+
+    # 2. Single-digit integers (2, 3, 5) without decimal currency formatting are rejected
+    unformatted_int_json = json.dumps({
+        "vendor_name": "Sample Store",
+        "invoice_number": "INV-101",
+        "currency": "USD",
+        "subtotal": 5,
+        "tax_amount": 2,
+        "total_amount": 3,
+        "citations": {"subtotal": "Qty 5", "tax_amount": "Rate 2", "total_amount": "Item 3"},
+    })
+    mock_bad_ints = MockLLMProvider(content=unformatted_int_json)
+    with patch("backend.app.services.extraction_service.get_llm_provider", return_value=mock_bad_ints):
+        bad_ext, _ = ExtractionService.extract_document_data("invoice", [], file_bytes=jpg_bytes, mime_type="image/jpeg")
+
+    assert bad_ext["subtotal"]["value"] is None
+    assert bad_ext["tax_amount"]["value"] is None
+    assert bad_ext["total_amount"]["value"] is None
+
+    # 3. Also verify regex offline fallback rejects unformatted single-digit integers (2, 3, 5)
+    regex_lines = ["ACME STORE", "Subtotal: 5", "Tax: 2", "Total: 3"]
+    with patch("backend.app.services.extraction_service.get_llm_provider", side_effect=LLMNotConfiguredError()):
+        reg_ext, _ = ExtractionService.extract_document_data("invoice", [{"page_number": 1, "text": "\n".join(regex_lines), "lines": regex_lines}])
+    assert reg_ext["subtotal"]["value"] is None
+    assert reg_ext["tax_amount"]["value"] is None
+    assert reg_ext["total_amount"]["value"] is None

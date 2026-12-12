@@ -1,6 +1,27 @@
 import json
+import re
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+
+def _coerce_optional_float(value: Any) -> Optional[float]:
+    """Coerce comma-formatted/currency numeric strings (e.g. '6,862.00', '₹1,046.72') to float, or placeholder strings to None."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        clean = value.strip()
+        if not clean or clean.lower() in {"missing", "n/a", "na", "none", "null", "nil", "-", "--", "not available"}:
+            return None
+        cleaned_num = re.sub(r"[^0-9.\-()]", "", clean.replace(",", ""))
+        if cleaned_num.startswith("(") and cleaned_num.endswith(")"):
+            cleaned_num = "-" + cleaned_num[1:-1]
+        try:
+            return float(cleaned_num)
+        except ValueError:
+            return None
+    return None
 
 
 class ExtractedLineItemSchema(BaseModel):
@@ -9,6 +30,11 @@ class ExtractedLineItemSchema(BaseModel):
     unit_price: Optional[float] = None
     amount: Optional[float] = None
     page_number: int = 1
+
+    @field_validator("quantity", "unit_price", "amount", mode="before")
+    @classmethod
+    def _parse_num(cls, v: Any) -> Optional[float]:
+        return _coerce_optional_float(v)
 
 
 class InvoiceExtractionSchema(BaseModel):
@@ -28,6 +54,16 @@ class InvoiceExtractionSchema(BaseModel):
     is_tax_inclusive: bool = False
     line_items: List[ExtractedLineItemSchema] = Field(default_factory=list)
     citations: Dict[str, str] = Field(default_factory=dict)
+    raw_text_transcript: Optional[str] = None
+
+    @field_validator(
+        "subtotal", "tax_amount", "discount", "round_off",
+        "shipping_amount", "total_amount", "cash_paid", "change_due",
+        mode="before",
+    )
+    @classmethod
+    def _parse_num(cls, v: Any) -> Optional[float]:
+        return _coerce_optional_float(v)
 
 
 class StatementLineItemSchema(BaseModel):
@@ -35,6 +71,11 @@ class StatementLineItemSchema(BaseModel):
     value: Optional[float] = None
     period: Optional[str] = None
     page_number: int = 1
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def _parse_num(cls, v: Any) -> Optional[float]:
+        return _coerce_optional_float(v)
 
 
 class FinancialStatementSchema(BaseModel):
@@ -52,6 +93,15 @@ class FinancialStatementSchema(BaseModel):
     financing_cash_flow: Optional[float] = None
     key_line_items: List[StatementLineItemSchema] = Field(default_factory=list)
     citations: Dict[str, str] = Field(default_factory=dict)
+
+    @field_validator(
+        "total_assets", "total_liabilities", "total_equity", "revenue",
+        "net_income", "operating_cash_flow", "investing_cash_flow", "financing_cash_flow",
+        mode="before",
+    )
+    @classmethod
+    def _parse_num(cls, v: Any) -> Optional[float]:
+        return _coerce_optional_float(v)
 
 
 class PromptTemplates:
@@ -261,9 +311,11 @@ class PromptTemplates:
             "6. Tax-inclusive receipts ('Total Incl. GST', 'GST Included', 'Tax Inclusive'): Set is_tax_inclusive=true, "
             "total_amount=grand payable total, tax_amount=actual tax charge, and subtotal=pre-tax net amount "
             "(total_amount - tax_amount + discount - round_off) so subtotal + tax_amount - discount + round_off == total_amount.\n"
-            "7. Always return actual JSON null for missing/unknown fields — NEVER return literal strings 'MISSING', 'N/A', or 'Not available'.\n"
-            "8. citations: Map each non-null field name to an EXACT verbatim OCR/document substring proving that value.\n"
-            "9. Return ONLY valid JSON matching this schema:\n"
+            "7. Never guess or return single-digit integers (such as 2, 3, 5) without decimal currency formatting (like 3.00) as subtotal, tax_amount, or total_amount.\n"
+            "8. Always return actual JSON null for missing/unknown fields — NEVER return literal strings 'MISSING', 'N/A', or 'Not available'.\n"
+            "9. citations: Map each non-null field name to an EXACT verbatim document substring/line (with decimal currency formatting where applicable) proving that value.\n"
+            "10. raw_text_transcript: Provide a concise plain-text transcription of the visible header, line items, tax summary, and totals for search indexing.\n"
+            "11. Return ONLY valid JSON matching this schema:\n"
             "{\n"
             '  "vendor_name": string or null,\n'
             '  "invoice_number": string or null,\n'
@@ -280,20 +332,29 @@ class PromptTemplates:
             '  "change_due": number or null,\n'
             '  "is_tax_inclusive": boolean,\n'
             '  "line_items": [{"description": string, "quantity": number, "unit_price": number or null, "amount": number or null, "page_number": 1}],\n'
-            '  "citations": {"field_name": "exact verbatim substring"}\n'
+            '  "citations": {"field_name": "exact verbatim substring"},\n'
+            '  "raw_text_transcript": "concise plain-text transcription"\n'
             "}"
         )
         ocr_pages = "\n\n".join(
             f"--- PAGE {p.get('page_number', 1)} ---\n{p.get('text', '')}"
-            for p in pages_data
+            for p in (pages_data or [])
+            if (p.get("text") or "").strip()
         )[:9000]
-        vision_note = (
-            "An image of the document is also attached. Read handwritten marks, skewed/faded tables, stamps, and small "
-            "fonts directly from the image to verify or correct any noisy OCR text.\n\n"
-            if has_image
-            else ""
-        )
-        user_prompt = f"{vision_note}Extract structured invoice/receipt data from this document:\n\n{ocr_pages}"
+        if has_image and not ocr_pages:
+            user_prompt = (
+                "Read the attached document image visually (including headers, invoice numbers with slashes/hyphens, "
+                "dates, itemized tables, handwritten/pen marks, CGST/SGST/IGST/GST/VAT, round off, and grand total) "
+                "and extract the structured JSON directly from the image."
+            )
+        elif has_image:
+            user_prompt = (
+                "Read the attached document image visually as the primary source of truth (handwritten marks, skewed tables, "
+                "and small fonts). Use any supplementary text below only as secondary context:\n\n"
+                f"{ocr_pages}"
+            )
+        else:
+            user_prompt = f"Extract structured invoice/receipt data from this text:\n\n{ocr_pages}"
         return system_prompt, user_prompt
 
     @staticmethod

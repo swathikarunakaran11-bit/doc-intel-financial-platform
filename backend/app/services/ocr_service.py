@@ -199,11 +199,11 @@ class OCRService:
         content: bytes,
         mime_type: str = "",
         max_dim: int = 1280,
-        quality: int = 82,
+        quality: int = 85,
         max_bytes: int = 350 * 1024,
     ) -> Optional[bytes]:
         """
-        Compresses an image or scanned PDF page into a low-memory RGB JPEG (max 1280px, quality=82, < 350 KB)
+        Compresses an image or scanned PDF page into a low-memory RGB JPEG (max 1280px, quality=85, < 350 KB)
         suitable for multimodal Gemini Vision calls on Render Free Tier (512 MB RAM).
         """
         if not content:

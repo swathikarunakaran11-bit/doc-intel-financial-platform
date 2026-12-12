@@ -49,38 +49,71 @@ class DocumentService:
             except Exception as e:
                 logger.warning(f"Could not persist upload file copy for '{safe_name}': {e}")
 
-        if progress_cb:
-            progress_cb("ocr", 25, "Running lightweight OCR & page text extraction...")
+        is_image = str(file_val.get("file_type") or "").startswith("image/")
+        req_norm = (document_type or "auto").lower().strip().replace("-", "_").replace(" ", "_")
+        pages_data = []
+        extracted_data = None
+        overall_confidence = 0.0
+        ocr_used = False
+        effective_doc_type = req_norm if req_norm != "auto" else "invoice"
 
-        try:
-            pages_data = OCRService.extract_text_with_pages(
-                content=content,
-                mime_type=file_val["file_type"],
-                filename=safe_name,
-            )
-        except OCRProcessingError:
-            raise
-        except Exception as ocr_exc:
-            logger.error(f"Unexpected OCR failure on '{safe_name}': {ocr_exc}")
-            raise OCRProcessingError(f"OCR processing failed for '{safe_name}': {ocr_exc}") from ocr_exc
+        # For images (not explicitly flagged as statement tables), send compressed image directly to Gemini Vision first
+        if is_image and req_norm in ("auto", "invoice", "receipt"):
+            if progress_cb:
+                progress_cb("extracting", 45, "Running Gemini Multimodal Vision extraction directly on image...")
+            try:
+                vision_res = ExtractionService._extract_with_llm(
+                    document_type=effective_doc_type,
+                    pages_data=[],
+                    file_bytes=content,
+                    mime_type=file_val["file_type"],
+                )
+                if vision_res and isinstance(vision_res[0], dict):
+                    cand_data, cand_conf = vision_res
+                    has_core = bool(
+                        (cand_data.get("vendor_name") or {}).get("value")
+                        or (cand_data.get("total_amount") or {}).get("value") is not None
+                    )
+                    if has_core:
+                        extracted_data, overall_confidence = cand_data, cand_conf
+                        pages_data = ExtractionService.build_search_pages_from_extracted(extracted_data)
+                        effective_doc_type = ExtractionService.detect_document_type(pages_data, requested_type=document_type)
+                        ocr_used = False
+            except Exception as vis_exc:
+                logger.info(f"Direct Gemini Vision skipped/unavailable for '{safe_name}', falling back to RapidOCR: {vis_exc}")
 
-        ocr_used = any(p.get("ocr_applied", False) for p in pages_data)
+        if extracted_data is None:
+            if progress_cb:
+                progress_cb("ocr", 25, "Running lightweight OCR & page text extraction...")
 
-        effective_doc_type = ExtractionService.detect_document_type(pages_data, requested_type=document_type)
+            try:
+                pages_data = OCRService.extract_text_with_pages(
+                    content=content,
+                    mime_type=file_val["file_type"],
+                    filename=safe_name,
+                )
+            except OCRProcessingError:
+                raise
+            except Exception as ocr_exc:
+                logger.error(f"Unexpected OCR failure on '{safe_name}': {ocr_exc}")
+                raise OCRProcessingError(f"OCR processing failed for '{safe_name}': {ocr_exc}") from ocr_exc
 
-        if progress_cb:
-            progress_cb("extracting", 55, f"Extracting structured financial fields ({effective_doc_type})...")
+            ocr_used = any(p.get("ocr_applied", False) for p in pages_data)
+            effective_doc_type = ExtractionService.detect_document_type(pages_data, requested_type=document_type)
 
-        try:
-            extracted_data, overall_confidence = ExtractionService.extract_document_data(
-                document_type=effective_doc_type,
-                pages_data=pages_data,
-                file_bytes=content,
-                mime_type=file_val["file_type"],
-            )
-        except Exception as ext_exc:
-            logger.error(f"Field extraction error on '{safe_name}': {ext_exc}")
-            raise
+            if progress_cb:
+                progress_cb("extracting", 55, f"Extracting structured financial fields ({effective_doc_type})...")
+
+            try:
+                extracted_data, overall_confidence = ExtractionService.extract_document_data(
+                    document_type=effective_doc_type,
+                    pages_data=pages_data,
+                    file_bytes=content,
+                    mime_type=file_val["file_type"],
+                )
+            except Exception as ext_exc:
+                logger.error(f"Field extraction error on '{safe_name}': {ext_exc}")
+                raise
 
         if progress_cb:
             progress_cb("validating", 75, "Running deterministic financial calculations...")

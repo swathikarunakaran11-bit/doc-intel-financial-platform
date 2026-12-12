@@ -1146,9 +1146,15 @@ class ExtractionService:
                                 continue
 
                     # 1. Check same line
-                    nums = ExtractionService._extract_numbers_from_line(line)
-                    if nums:
-                        return nums[-1], {"source_text": line, "page_number": page}, 0.98
+                    num_pairs = ExtractionService._extract_numbers_with_tokens(line)
+                    if label not in ("cash", "cash paid", "cash tender", "amount paid", "change", "change due", "cash change", "discount", "round off", "roundoff", "rounding adj", "rounding adjustment", "rounding"):
+                        num_pairs = [
+                            (val, tok)
+                            for val, tok in num_pairs
+                            if not (0 < abs(val) < 10 and abs(val - round(val)) < 1e-6 and "." not in tok)
+                        ]
+                    if num_pairs:
+                        return num_pairs[-1][0], {"source_text": line, "page_number": page}, 0.98
 
                     # 2. Check next few lines (up to 4 lines ahead)
                     for next_idx in range(idx + 1, min(idx + 5, len(lines_with_page))):
@@ -1158,30 +1164,31 @@ class ExtractionService:
                             break
                         if any(re.search(rf"\b{re.escape(k)}\b", next_low) for k in ["subtotal", "total due", "sales tax", "shipping", "grand total"]):
                             break
-                        next_nums = ExtractionService._extract_numbers_from_line(next_line)
-                        if next_nums:
-                            return next_nums[-1], {"source_text": f"{line} -> {next_line}", "page_number": next_page}, 0.95
+                        next_pairs = ExtractionService._extract_numbers_with_tokens(next_line)
+                        if label not in ("cash", "cash paid", "cash tender", "amount paid", "change", "change due", "cash change", "discount", "round off", "roundoff", "rounding adj", "rounding adjustment", "rounding"):
+                            next_pairs = [
+                                (val, tok)
+                                for val, tok in next_pairs
+                                if not (0 < abs(val) < 10 and abs(val - round(val)) < 1e-6 and "." not in tok)
+                            ]
+                        if next_pairs:
+                            return next_pairs[-1][0], {"source_text": f"{line} -> {next_line}", "page_number": next_page}, 0.95
         return None, None, 0.0
 
     @staticmethod
-    def _extract_numbers_from_line(line: str) -> List[float]:
-        """
-        Extracts numbers including decimal points and negative values in parentheses:
-        '(1,500.50)' -> -1500.50, '12,500.00' -> 12500.00, '126,27' -> 126.27
-        """
-        # Skip numbering bullets like ' 1.' or '2.'
+    def _extract_numbers_with_tokens(line: str) -> List[Tuple[float, str]]:
+        """Extracts (float_value, raw_token) pairs from text, skipping percentages and list bullets."""
         if re.match(r'^\s*\d+\.\s*$', line):
             return []
 
         num_pattern = r'(\(\s*[\d,.]+\s*\)|-?[\d,.]+)'
         matches = re.findall(num_pattern, line)
-        results = []
+        results: List[Tuple[float, str]] = []
         for m in matches:
             clean = m.strip()
             if clean in [".", ",", "%", "$"]:
                 continue
 
-            # Skip percentages
             m_pos = line.find(m)
             if m_pos != -1:
                 after_char = line[m_pos + len(m):m_pos + len(m) + 2].strip()
@@ -1198,7 +1205,6 @@ class ExtractionService:
             elif clean.startswith("-"):
                 is_neg = True
                 clean = clean[1:].strip()
-            # Handle European comma decimal or OCR decimal misread (e.g. 126,27 or 4,392,417,42)
             if re.search(r'\d+,\d{2}$', clean) and "." not in clean:
                 clean = re.sub(r',(\d{2})$', r'.\1', clean).replace(",", "").strip()
             else:
@@ -1206,10 +1212,18 @@ class ExtractionService:
             clean = clean.rstrip(".").strip()
             try:
                 num = float(clean)
-                results.append(-num if is_neg else num)
+                results.append((-num if is_neg else num, clean))
             except ValueError:
                 continue
         return results
+
+    @staticmethod
+    def _extract_numbers_from_line(line: str) -> List[float]:
+        """
+        Extracts numbers including decimal points and negative values in parentheses:
+        '(1,500.50)' -> -1500.50, '12,500.00' -> 12500.00, '126,27' -> 126.27
+        """
+        return [val for val, _ in ExtractionService._extract_numbers_with_tokens(line)]
 
     @staticmethod
     def _detect_statement_periods(lines_with_page: List[Tuple[str, int]]) -> List[str]:
@@ -1376,6 +1390,7 @@ class ExtractionService:
     def _apply_invoice_guardrails(
         data: Dict[str, Any],
         pages_data: List[Dict[str, Any]],
+        raw_llm_text: str = "",
     ) -> Tuple[Dict[str, Any], float]:
         """
         Post-extraction deterministic math & sanity validation guardrails (self-healing).
@@ -1452,6 +1467,32 @@ class ExtractionService:
         discount_amt = _num("discount") or 0.0
         round_off_amt = _num("round_off") or 0.0
         shipping_amt = _num("shipping_amount") or 0.0
+
+        # 4a. Reject single-digit integers (e.g. 2, 3, 5) without decimal currency formatting on core amounts
+        for amt_field in ("subtotal", "tax_amount", "total_amount"):
+            amt_val = _num(amt_field)
+            if amt_val is not None and 0 < abs(amt_val) < 10 and abs(amt_val - round(amt_val)) < 1e-6:
+                int_str = str(int(abs(amt_val)))
+                ev_text = ""
+                fobj = data.get(amt_field)
+                if isinstance(fobj, dict) and isinstance(fobj.get("evidence"), dict):
+                    ev_text = str(fobj["evidence"].get("source_text") or "")
+                has_decimal_fmt = bool(
+                    re.search(rf"(?<!\d){int_str}\.\d+", ev_text)
+                    or re.search(rf"(?<!\d){int_str}\.\d{{2}}(?!\d)", full_text)
+                    or (raw_llm_text and re.search(rf'"{amt_field}"\s*:\s*"?[\+\-]?\d+\.\d+', raw_llm_text))
+                )
+                if not has_decimal_fmt:
+                    _clear(
+                        amt_field,
+                        f"Rejected unformatted single-digit integer ({int_str}) without decimal currency formatting",
+                    )
+                    if amt_field == "total_amount":
+                        total_amt = None
+                    elif amt_field == "tax_amount":
+                        tax_amt = None
+                    elif amt_field == "subtotal":
+                        subtotal_amt = None
 
         inv_after = _val("invoice_number")
         if tax_amt is not None:
@@ -1594,7 +1635,7 @@ class ExtractionService:
             for item in (parsed.line_items or [])
         ]
 
-        return {
+        raw_out = {
             "invoice_number": _wrap("invoice_number", parsed.invoice_number),
             "invoice_date": _wrap("invoice_date", parsed.invoice_date),
             "vendor_name": _wrap("vendor_name", parsed.vendor_name),
@@ -1620,6 +1661,47 @@ class ExtractionService:
             "line_items": line_items_out,
             "extractor_source": extractor_label,
         }
+        transcript = ExtractionService._sanitize_missing_placeholders(getattr(parsed, "raw_text_transcript", None))
+        if transcript:
+            raw_out["_vision_transcript"] = transcript
+        return raw_out
+
+    @staticmethod
+    def build_search_pages_from_extracted(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Build clean grounded page text from Gemini Vision output for RAG indexing and search without RapidOCR."""
+        transcript = extracted_data.pop("_vision_transcript", None)
+        lines: List[str] = []
+        if isinstance(transcript, str) and transcript.strip():
+            lines.extend([l.strip() for l in transcript.splitlines() if l.strip()])
+        for key in ("vendor_name", "customer_name", "invoice_number", "invoice_date", "currency", "subtotal", "tax_amount", "discount", "round_off", "total_amount", "cash_paid", "change_due"):
+            obj = extracted_data.get(key)
+            if isinstance(obj, dict) and obj.get("value") is not None:
+                label = key.replace("_", " ").title()
+                lines.append(f"{label}: {obj['value']}")
+                ev = obj.get("evidence")
+                if isinstance(ev, dict) and ev.get("source_text"):
+                    cit = str(ev["source_text"]).strip()
+                    if cit and cit not in lines:
+                        lines.append(cit)
+        for item in extracted_data.get("line_items") or []:
+            if isinstance(item, dict) and item.get("description"):
+                lines.append(
+                    f"{item['description']} qty={item.get('quantity', 1)} price={item.get('unit_price')} amount={item.get('amount')}"
+                )
+        # Preserve unique lines in order
+        seen = set()
+        deduped = []
+        for ln in lines:
+            if ln not in seen:
+                seen.add(ln)
+                deduped.append(ln)
+        return [{
+            "page_number": 1,
+            "text": "\n".join(deduped),
+            "lines": deduped,
+            "ocr_applied": False,
+            "ocr_confidence": 0.96,
+        }]
 
     @staticmethod
     def _extract_with_llm(
@@ -1629,30 +1711,52 @@ class ExtractionService:
         mime_type: str = "application/pdf",
     ) -> Optional[Tuple[Dict[str, Any], float]]:
         """
-        Primary Gemini structured JSON + multimodal Vision extractor with 1-retry self-healing loop.
-        Returns None cleanly when no cloud LLM API key is configured.
+        Primary Gemini structured JSON + Multimodal Vision extractor:
+        - Whenever an image (.jpg/.jpeg/.png/.webp) is uploaded and GEMINI_API_KEY/LLM is configured,
+          ALWAYS compress (max 1280px, quality=85) and send directly to gemini-2.5-flash Vision.
+        - Never relies on RapidOCR text or lets regex overwrite valid Gemini Vision fields.
         """
+        is_image_input = bool(file_bytes) and str(mime_type or "").lower().startswith("image/")
         total_chars = sum(len((p.get("text") or "").strip()) for p in (pages_data or []))
         min_ocr_conf = min(
             (float(p.get("ocr_confidence", 0.9)) for p in (pages_data or []) if p.get("text")),
             default=0.0,
         )
-        if total_chars == 0 and not file_bytes:
+        if not is_image_input and total_chars == 0 and not file_bytes:
             return None
 
         provider = get_llm_provider()
-        need_vision_pass1 = bool(file_bytes) and (total_chars < 180 or min_ocr_conf < 0.78)
+        # For live Gemini provider on multimodal image extraction, prefer gemini-2.5-flash as primary model
+        from backend.app.genai.llm.providers import GeminiProvider
+        from backend.app.genai.llm.base import LLMConfig
+        if isinstance(provider, GeminiProvider) and provider.model_name != "gemini-2.5-flash":
+            provider = GeminiProvider(
+                LLMConfig(
+                    provider=provider.config.provider,
+                    model="gemini-2.5-flash",
+                    api_key=provider.config.api_key,
+                    base_url=provider.config.base_url,
+                    timeout_seconds=provider.config.timeout_seconds,
+                    max_retries=max(1, provider.config.max_retries),
+                    temperature=provider.config.temperature,
+                )
+            )
+
+        need_vision_pass1 = is_image_input or (bool(file_bytes) and (total_chars < 180 or min_ocr_conf < 0.78))
         vision_jpeg: Optional[bytes] = None
         images_arg: Optional[List[Tuple[bytes, str]]] = None
 
         if need_vision_pass1:
-            vision_jpeg = OCRService.prepare_vision_jpeg(file_bytes, mime_type)
+            vision_jpeg = OCRService.prepare_vision_jpeg(file_bytes, mime_type, max_dim=1280, quality=85)
             if vision_jpeg:
                 images_arg = [(vision_jpeg, "image/jpeg")]
-                logger.info(f"Triggered Tier-2 multimodal Vision pass (chars={total_chars}, ocr_conf={min_ocr_conf}).")
+                logger.info(
+                    f"Sending compressed image ({len(vision_jpeg)} bytes) directly to {provider.model_name} Multimodal Vision."
+                )
 
+        prompt_pages = [] if is_image_input and images_arg else pages_data
         system_prompt, user_prompt = PromptTemplates.build_invoice_extraction_prompt(
-            pages_data, has_image=bool(images_arg)
+            prompt_pages, has_image=bool(images_arg)
         )
         parsed, llm_resp = provider.generate_structured(
             system_prompt=system_prompt,
@@ -1663,16 +1767,18 @@ class ExtractionService:
         )
         mode_tag = "vision" if images_arg else "text"
         raw_dict = ExtractionService._map_llm_invoice_to_dict(
-            parsed, pages_data, f"llm:{llm_resp.provider}:{llm_resp.model}:{mode_tag}"
+            parsed, prompt_pages, f"llm:{llm_resp.provider}:{llm_resp.model}:{mode_tag}"
         )
-        best_data, best_conf = ExtractionService._apply_invoice_guardrails(raw_dict, pages_data)
+        best_data, best_conf = ExtractionService._apply_invoice_guardrails(
+            raw_dict, prompt_pages, raw_llm_text=llm_resp.content
+        )
 
         # Self-healing retry: if math failed (>1.0) or vendor/total missing, trigger 1 targeted Vision pass
         discrepancies = ExtractionService._find_invoice_discrepancies(best_data)
         if discrepancies and file_bytes:
             try:
                 if vision_jpeg is None:
-                    vision_jpeg = OCRService.prepare_vision_jpeg(file_bytes, mime_type)
+                    vision_jpeg = OCRService.prepare_vision_jpeg(file_bytes, mime_type, max_dim=1280, quality=85)
                 if vision_jpeg:
                     snapshot = {
                         k: (v.get("value") if isinstance(v, dict) else v)
@@ -1680,7 +1786,7 @@ class ExtractionService:
                         if k in ("vendor_name", "invoice_number", "invoice_date", "currency", "subtotal", "tax_amount", "discount", "round_off", "total_amount")
                     }
                     r_sys, r_usr = PromptTemplates.build_targeted_vision_retry_prompt(
-                        pages_data, snapshot, discrepancies
+                        prompt_pages, snapshot, discrepancies
                     )
                     retry_parsed, retry_resp = provider.generate_structured(
                         system_prompt=r_sys,
@@ -1690,9 +1796,11 @@ class ExtractionService:
                         images=[(vision_jpeg, "image/jpeg")],
                     )
                     retry_dict = ExtractionService._map_llm_invoice_to_dict(
-                        retry_parsed, pages_data, f"llm:{retry_resp.provider}:{retry_resp.model}:vision-retry"
+                        retry_parsed, prompt_pages, f"llm:{retry_resp.provider}:{retry_resp.model}:vision-retry"
                     )
-                    retry_data, retry_conf = ExtractionService._apply_invoice_guardrails(retry_dict, pages_data)
+                    retry_data, retry_conf = ExtractionService._apply_invoice_guardrails(
+                        retry_dict, prompt_pages, raw_llm_text=retry_resp.content
+                    )
                     retry_issues = ExtractionService._find_invoice_discrepancies(retry_data)
 
                     def _score(d: Dict[str, Any], iss: List[str]) -> Tuple[int, int]:
