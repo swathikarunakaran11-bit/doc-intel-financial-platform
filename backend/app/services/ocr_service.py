@@ -25,15 +25,43 @@ class OCRService:
 
     @classmethod
     def _get_rapidocr_engine(cls):
-        """Lazily initialize and reuse a single RapidOCR ONNX instance to keep RAM under 512 MB."""
+        """Lazily initialize and reuse a single CPU-tuned RapidOCR ONNX instance to keep RAM under 512 MB."""
         if cls._rapidocr_engine is not None:
             return cls._rapidocr_engine
         with cls._rapidocr_lock:
             if cls._rapidocr_engine is None:
+                import onnxruntime as ort
+                import rapidocr_onnxruntime.utils as rapid_utils
                 from rapidocr_onnxruntime import RapidOCR
 
-                cls._rapidocr_engine = RapidOCR()
-                logger.info("Initialized singleton RapidOCR ONNX engine.")
+                orig_session_options = rapid_utils.SessionOptions
+
+                class _SingleThreadSessionOptions(ort.SessionOptions):
+                    def __init__(self):
+                        super().__init__()
+                        self.intra_op_num_threads = 1
+                        self.inter_op_num_threads = 1
+                        try:
+                            self.add_session_config_entry("session.intra_op.allow_spinning", "0")
+                            self.add_session_config_entry("session.inter_op.allow_spinning", "0")
+                        except Exception:
+                            pass
+
+                try:
+                    rapid_utils.SessionOptions = _SingleThreadSessionOptions
+                    try:
+                        cls._rapidocr_engine = RapidOCR(
+                            use_angle_cls=False,
+                            det_model_path="",
+                            det_limit_type="max",
+                            det_limit_side_len=960,
+                        )
+                    except (KeyError, TypeError):
+                        cls._rapidocr_engine = RapidOCR()
+                finally:
+                    rapid_utils.SessionOptions = orig_session_options
+
+                logger.info("Initialized singleton single-thread RapidOCR ONNX engine (det max=960).")
         return cls._rapidocr_engine
 
     @classmethod

@@ -583,7 +583,7 @@
         submitBtn.disabled = false;
       }
 
-      async function pollDocumentJob(jobId, fallbackFileName, maxAttempts = 90) {
+      async function pollDocumentJob(jobId, fallbackFileName, maxAttempts = 150) {
         let transientErrors = 0;
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
           await new Promise(resolve => setTimeout(resolve, 2000));
@@ -630,7 +630,7 @@
             throw new Error(errMsg);
           }
         }
-        throw new Error('Background processing exceeded 180s. Refresh the dashboard in a moment to check if it finished.');
+        throw new Error('Background processing exceeded 300s. Refresh the dashboard in a moment to check if it finished.');
       }
 
       uploadForm.addEventListener('submit', async (e) => {
