@@ -30,38 +30,64 @@ class OCRService:
             return cls._rapidocr_engine
         with cls._rapidocr_lock:
             if cls._rapidocr_engine is None:
+                import importlib
                 import onnxruntime as ort
-                import rapidocr_onnxruntime.utils as rapid_utils
                 from rapidocr_onnxruntime import RapidOCR
 
-                orig_session_options = rapid_utils.SessionOptions
-
-                class _SingleThreadSessionOptions(ort.SessionOptions):
-                    def __init__(self):
-                        super().__init__()
-                        self.intra_op_num_threads = 1
-                        self.inter_op_num_threads = 1
+                def _single_thread_options():
+                    opt = ort.SessionOptions()
+                    opt.intra_op_num_threads = 1
+                    opt.inter_op_num_threads = 1
+                    for key in ("session.intra_op.allow_spinning", "session.inter_op.allow_spinning"):
                         try:
-                            self.add_session_config_entry("session.intra_op.allow_spinning", "0")
-                            self.add_session_config_entry("session.inter_op.allow_spinning", "0")
+                            opt.add_session_config_entry(key, "0")
                         except Exception:
                             pass
+                    return opt
+
+                patched = []
+                for mod_name in (
+                    "rapidocr_onnxruntime.utils",
+                    "rapidocr_onnxruntime.utils.infer_engine",
+                ):
+                    try:
+                        mod = importlib.import_module(mod_name)
+                        if hasattr(mod, "SessionOptions"):
+                            patched.append((mod, mod.SessionOptions))
+                            mod.SessionOptions = _single_thread_options
+                    except Exception:
+                        pass
 
                 try:
-                    rapid_utils.SessionOptions = _SingleThreadSessionOptions
-                    try:
-                        cls._rapidocr_engine = RapidOCR(
-                            use_angle_cls=False,
-                            det_model_path="",
-                            det_limit_type="max",
-                            det_limit_side_len=960,
-                        )
-                    except (KeyError, TypeError):
-                        cls._rapidocr_engine = RapidOCR()
+                    last_exc = None
+                    for kwargs in (
+                        {
+                            "use_angle_cls": False,
+                            "intra_op_num_threads": 1,
+                            "inter_op_num_threads": 1,
+                            "det_limit_type": "max",
+                            "det_limit_side_len": 960,
+                        },
+                        {
+                            "use_angle_cls": False,
+                            "det_model_path": "",
+                            "det_limit_type": "max",
+                            "det_limit_side_len": 960,
+                        },
+                        {},
+                    ):
+                        try:
+                            cls._rapidocr_engine = RapidOCR(**kwargs)
+                            break
+                        except Exception as exc:
+                            last_exc = exc
+                    if cls._rapidocr_engine is None and last_exc is not None:
+                        raise last_exc
                 finally:
-                    rapid_utils.SessionOptions = orig_session_options
+                    for mod, orig in patched:
+                        mod.SessionOptions = orig
 
-                logger.info("Initialized singleton single-thread RapidOCR ONNX engine (det max=960).")
+                logger.info("Initialized singleton single-thread RapidOCR ONNX engine.")
         return cls._rapidocr_engine
 
     @classmethod
