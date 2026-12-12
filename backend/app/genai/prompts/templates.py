@@ -1,5 +1,32 @@
 import json
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, Field
+
+
+class ExtractedLineItemSchema(BaseModel):
+    description: str
+    quantity: Optional[float] = 1.0
+    unit_price: Optional[float] = None
+    amount: Optional[float] = None
+    page_number: int = 1
+
+
+class InvoiceExtractionSchema(BaseModel):
+    vendor_name: Optional[str] = None
+    invoice_number: Optional[str] = None
+    invoice_date: Optional[str] = None
+    customer_name: Optional[str] = None
+    currency: Optional[str] = "USD"
+    subtotal: Optional[float] = None
+    tax_amount: Optional[float] = None
+    discount: Optional[float] = 0.0
+    shipping_amount: Optional[float] = None
+    total_amount: Optional[float] = None
+    cash_paid: Optional[float] = None
+    change_due: Optional[float] = None
+    is_tax_inclusive: bool = False
+    line_items: List[ExtractedLineItemSchema] = Field(default_factory=list)
+    citations: Dict[str, str] = Field(default_factory=dict)
 
 
 class PromptTemplates:
@@ -183,4 +210,53 @@ class PromptTemplates:
             f"ML Anomaly Detection Output:\n{json.dumps(anomaly_summary, indent=2, default=str)[:1200]}\n\n"
             f"Retrieved Evidence Chunks:\n{json.dumps(retrieved_chunks, indent=2, default=str)[:2000]}"
         )
+        return system_prompt, user_prompt
+
+    @staticmethod
+    def build_invoice_extraction_prompt(pages_data: List[Dict[str, Any]]) -> tuple[str, str]:
+        system_prompt = (
+            f"{PromptTemplates.STRICT_GROUNDING_SYSTEM}\n"
+            "You are a precision financial receipt and invoice structured extractor handling thermal POS receipts, "
+            "GST/VAT invoices (Indian GST, Malaysian GST/SST, EU VAT), and international corporate bills.\n"
+            "CRITICAL EXTRACTION RULES:\n"
+            "1. vendor_name: Extract ONLY the issuing merchant/company name (e.g. 'Segi Cash & Carry Sdn.Bhd', "
+            "'ADVANCO COMPANY'). NEVER extract greetings ('Thank You', 'Please come again'), document headers "
+            "('TAX INVOICE', 'CASH BILL', 'RECEIPT'), or phone/fax numbers.\n"
+            "2. invoice_number: Extract ONLY the receipt/invoice/bill identifier (e.g. from 'Invoice No', 'INV-No.', "
+            "'Receipt No', 'Bill No', 'CB#', 'TRN'). NEVER use greetings, merchant names, phone numbers, or tax/company "
+            "registration IDs ('GST Reg. No.', 'GSTIN', 'TIN', 'BRNo', 'Company No.').\n"
+            "3. invoice_date: Normalize date to ISO YYYY-MM-DD (using DD/MM/YYYY when ambiguous on international/GST "
+            "receipts, ignoring glued timestamps like '01:15pm'). Null if absent.\n"
+            "4. currency: Uppercase ISO 4217 code ('MYR' for RM, 'INR' for Rs./₹, 'USD' for $, 'EUR' for €, 'GBP' for £).\n"
+            "5. tax_amount: Extract ONLY the actual monetary tax/GST/VAT/CGST+SGST/IGST charge (e.g., rightmost Tax(RM) "
+            "column '0.99' instead of taxable Amount(RM) '16.42'). NEVER use a tax rate percentage (like 6.00% or 18%), "
+            "a taxable base amount, or an invoice/registration ID.\n"
+            "6. Tax-inclusive receipts ('Total Incl. GST', 'GST Included', 'Tax Inclusive'): Set is_tax_inclusive=true, "
+            "total_amount=grand payable total, tax_amount=actual monetary tax charge, and subtotal=pre-tax net amount "
+            "(rounded to 2 decimals) so subtotal + tax_amount - discount == total_amount.\n"
+            "7. citations: Map each non-null field name to an EXACT verbatim OCR substring/line proving that value.\n"
+            "8. Return ONLY valid JSON matching this schema:\n"
+            "{\n"
+            '  "vendor_name": string or null,\n'
+            '  "invoice_number": string or null,\n'
+            '  "invoice_date": "YYYY-MM-DD" or null,\n'
+            '  "customer_name": string or null,\n'
+            '  "currency": "USD|MYR|INR|EUR|GBP|...",\n'
+            '  "subtotal": number or null,\n'
+            '  "tax_amount": number or null,\n'
+            '  "discount": number or 0.0,\n'
+            '  "shipping_amount": number or null,\n'
+            '  "total_amount": number or null,\n'
+            '  "cash_paid": number or null,\n'
+            '  "change_due": number or null,\n'
+            '  "is_tax_inclusive": boolean,\n'
+            '  "line_items": [{"description": string, "quantity": number, "unit_price": number or null, "amount": number or null, "page_number": 1}],\n'
+            '  "citations": {"field_name": "exact verbatim OCR substring"}\n'
+            "}"
+        )
+        ocr_pages = "\n\n".join(
+            f"--- PAGE {p.get('page_number', 1)} ---\n{p.get('text', '')}"
+            for p in pages_data
+        )[:9000]
+        user_prompt = f"Extract structured invoice/receipt data from this OCR text:\n\n{ocr_pages}"
         return system_prompt, user_prompt

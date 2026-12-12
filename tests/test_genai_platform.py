@@ -431,27 +431,28 @@ def test_api_endpoints_end_to_end(api_client, test_db):
     assert status_res.status_code == 200
     assert "configured" in status_res.json()
 
-    # Upload real generated invoice image (non-blocking 202 + job status polling)
+    # Upload real generated invoice image (non-blocking 202 + job status polling, offline fallback mock)
     png_bytes = _create_sample_invoice_png()
-    up_res = api_client.post(
-        "/api/v1/documents/process",
-        files={"file": ("e2e_invoice.png", png_bytes, "image/png")},
-        data={"document_type": "invoice"},
-    )
-    assert up_res.status_code == 202
-    job_payload = up_res.json()
-    job_id = job_payload["job_id"]
-    doc_id = job_payload["document_id"]
+    with patch("backend.app.services.extraction_service.get_llm_provider", side_effect=LLMNotConfiguredError()):
+        up_res = api_client.post(
+            "/api/v1/documents/process",
+            files={"file": ("e2e_invoice.png", png_bytes, "image/png")},
+            data={"document_type": "invoice"},
+        )
+        assert up_res.status_code == 202
+        job_payload = up_res.json()
+        job_id = job_payload["job_id"]
+        doc_id = job_payload["document_id"]
 
-    import time as _time
-    final_job = None
-    for _ in range(120):
-        poll_res = api_client.get(f"/api/v1/documents/jobs/{job_id}")
-        assert poll_res.status_code == 200
-        final_job = poll_res.json()
-        if final_job["status"] in ("completed", "failed"):
-            break
-        _time.sleep(0.25)
+        import time as _time
+        final_job = None
+        for _ in range(120):
+            poll_res = api_client.get(f"/api/v1/documents/jobs/{job_id}")
+            assert poll_res.status_code == 200
+            final_job = poll_res.json()
+            if final_job["status"] in ("completed", "failed"):
+                break
+            _time.sleep(0.25)
 
     assert final_job is not None and final_job["status"] == "completed", f"Job did not complete: {final_job}"
     assert final_job["progress_percent"] == 100
@@ -520,24 +521,25 @@ def test_real_invoice_image_background_job(api_client):
     if not sample_jpg.exists():
         pytest.skip("Sample dataset image X51005806685.jpg not found locally")
 
-    with sample_jpg.open("rb") as f:
-        up_res = api_client.post(
-            "/api/v1/documents/process",
-            files={"file": ("X51005806685.jpg", f.read(), "image/jpeg")},
-            data={"document_type": "invoice"},
-        )
-    assert up_res.status_code == 202
-    job_id = up_res.json()["job_id"]
+    with patch("backend.app.services.extraction_service.get_llm_provider", side_effect=LLMNotConfiguredError()):
+        with sample_jpg.open("rb") as f:
+            up_res = api_client.post(
+                "/api/v1/documents/process",
+                files={"file": ("X51005806685.jpg", f.read(), "image/jpeg")},
+                data={"document_type": "invoice"},
+            )
+        assert up_res.status_code == 202
+        job_id = up_res.json()["job_id"]
 
-    import time as _time
-    final_job = None
-    for _ in range(180):
-        poll_res = api_client.get(f"/api/v1/documents/jobs/{job_id}")
-        assert poll_res.status_code == 200
-        final_job = poll_res.json()
-        if final_job["status"] in ("completed", "failed"):
-            break
-        _time.sleep(0.25)
+        import time as _time
+        final_job = None
+        for _ in range(180):
+            poll_res = api_client.get(f"/api/v1/documents/jobs/{job_id}")
+            assert poll_res.status_code == 200
+            final_job = poll_res.json()
+            if final_job["status"] in ("completed", "failed"):
+                break
+            _time.sleep(0.25)
 
     assert final_job is not None and final_job["status"] == "completed", f"Real invoice job failed: {final_job}"
     res_doc = final_job["result"]
@@ -584,13 +586,17 @@ def test_receipt_heuristic_excludes_thank_you_phone_and_picks_rightmost_tax_colu
         "0.00",
     ]
     pages_data = [{"page_number": 1, "text": "\n".join(ocr_lines), "lines": ocr_lines, "ocr_applied": True}]
-    extracted, _ = ExtractionService.extract_document_data("invoice", pages_data)
+    with patch("backend.app.services.extraction_service.get_llm_provider", side_effect=LLMNotConfiguredError()):
+        extracted, _ = ExtractionService.extract_document_data("invoice", pages_data)
 
     assert extracted["vendor_name"]["value"] == "Segi Cash & Carry Sdn.Bhd"
     assert extracted["invoice_number"]["value"] == "47735"
-    assert extracted["invoice_date"]["value"] == "04 Jan 2017"
+    assert extracted["invoice_date"]["value"] == "2017-01-04"
+    assert extracted["currency"]["value"] == "MYR"
     assert extracted["tax_amount"]["value"] == 0.99
     assert extracted["total_amount"]["value"] == 20.05
+    assert extracted["subtotal"]["value"] == 19.06
+    assert extracted["subtotal"].get("derived") is True
     assert extracted["cash_paid"]["value"] == 50.0
     assert extracted["change_due"]["value"] == 29.95
 
@@ -602,7 +608,7 @@ def test_receipt_heuristic_excludes_thank_you_phone_and_picks_rightmost_tax_colu
         "Thank You. Please come again",
         "Tel: 03-4131 8972",
         "ABC Trading Sdn Bhd",
-        "Invoice No : INV-2026-099",
+        "INV-No. : INV-2026-099",
         "Date : 15/03/2026",
         "TOTAL : 17.41",
         "GST Summary",
@@ -610,9 +616,109 @@ def test_receipt_heuristic_excludes_thank_you_phone_and_picks_rightmost_tax_colu
         "SR 6% 16.42 0.99",
     ]
     inline_pages = [{"page_number": 1, "text": "\n".join(inline_lines), "lines": inline_lines, "ocr_applied": True}]
-    inline_ext, _ = ExtractionService.extract_document_data("invoice", inline_pages)
+    with patch("backend.app.services.extraction_service.get_llm_provider", side_effect=LLMNotConfiguredError()):
+        inline_ext, _ = ExtractionService.extract_document_data("invoice", inline_pages)
 
     assert inline_ext["vendor_name"]["value"] == "ABC Trading Sdn Bhd"
     assert inline_ext["invoice_number"]["value"] == "INV-2026-099"
-    assert inline_ext["invoice_date"]["value"] == "15/03/2026"
+    assert inline_ext["invoice_date"]["value"] == "2026-03-15"
     assert inline_ext["tax_amount"]["value"] == 0.99
+    assert inline_ext["subtotal"]["value"] == 16.42
+    assert inline_ext["subtotal"].get("derived") is True
+
+
+def test_gemini_primary_structured_extraction_and_guardrails():
+    from backend.app.services.extraction_service import ExtractionService
+    from backend.app.services.financial_validation_service import FinancialValidationService
+
+    pages_data = [{
+        "page_number": 1,
+        "text": (
+            "AMANO MALAYSIA SDN BHD\nGST Reg No: 001234567890\n"
+            "Tax Invoice\nInvoice No: AM-2025-881\nDate: 30/04/2017\n"
+            "Total Incl. GST: RM 17.00\nGST 6%: RM 0.96\nThank You"
+        ),
+        "lines": [
+            "AMANO MALAYSIA SDN BHD", "GST Reg No: 001234567890",
+            "Tax Invoice", "Invoice No: AM-2025-881", "Date: 30/04/2017",
+            "Total Incl. GST: RM 17.00", "GST 6%: RM 0.96", "Thank You",
+        ],
+        "ocr_applied": True,
+    }]
+
+    llm_mock = MockLLMProvider(json.dumps({
+        "vendor_name": "AMANO MALAYSIA SDN BHD",
+        "invoice_number": "AM-2025-881",
+        "invoice_date": "30/04/2017",
+        "customer_name": None,
+        "currency": "RM",
+        "subtotal": None,
+        "tax_amount": 0.96,
+        "discount": 0.0,
+        "total_amount": 17.00,
+        "is_tax_inclusive": True,
+        "line_items": [{"description": "Parking Fee", "quantity": 1, "unit_price": 16.04, "amount": 16.04, "page_number": 1}],
+        "citations": {
+            "vendor_name": "AMANO MALAYSIA SDN BHD",
+            "invoice_number": "Invoice No: AM-2025-881",
+            "invoice_date": "Date: 30/04/2017",
+            "tax_amount": "GST 6%: RM 0.96",
+            "total_amount": "Total Incl. GST: RM 17.00",
+        },
+    }))
+
+    with patch("backend.app.services.extraction_service.get_llm_provider", return_value=llm_mock):
+        ext, conf = ExtractionService.extract_document_data("invoice", pages_data)
+
+    assert llm_mock.calls == 1
+    assert ext["extractor_source"].startswith("llm:")
+    assert ext["vendor_name"]["value"] == "AMANO MALAYSIA SDN BHD"
+    assert ext["invoice_number"]["value"] == "AM-2025-881"
+    assert ext["invoice_date"]["value"] == "2017-04-30"
+    assert ext["currency"]["value"] == "MYR"
+    assert ext["tax_amount"]["value"] == 0.96
+    assert ext["total_amount"]["value"] == 17.00
+    assert ext["subtotal"]["value"] == 16.04
+    assert ext["subtotal"].get("derived") is True
+    assert ext["vendor_name"]["evidence"]["source_text"] == "AMANO MALAYSIA SDN BHD"
+    assert conf >= 0.85
+
+    val = FinancialValidationService().validate("invoice", ext)
+    assert val["overall_status"] == "PASS"
+
+    # Verify sanity guardrails reject bad tax_amount (equals invoice_number / exceeds total / >2 decimals)
+    bad_llm = MockLLMProvider(json.dumps({
+        "vendor_name": "Thank You",
+        "invoice_number": "389772",
+        "invoice_date": "2026-02-01",
+        "currency": "INR",
+        "subtotal": 200.0,
+        "tax_amount": 389772.0,
+        "discount": 0.0,
+        "total_amount": 100.0,
+        "is_tax_inclusive": False,
+        "line_items": [],
+        "citations": {},
+    }))
+    with patch("backend.app.services.extraction_service.get_llm_provider", return_value=bad_llm):
+        bad_ext, _ = ExtractionService.extract_document_data("invoice", pages_data)
+
+    assert bad_ext["vendor_name"]["value"] is None
+    assert bad_ext["tax_amount"]["value"] is None
+    assert bad_ext["subtotal"]["value"] is None
+
+    # Verify >2 decimals tax rejected for MYR
+    dec_llm = MockLLMProvider(json.dumps({
+        "vendor_name": "Valid Store Sdn Bhd",
+        "invoice_number": "INV-555",
+        "invoice_date": "2026-02-01",
+        "currency": "USD",
+        "tax_amount": 1.234,
+        "total_amount": 50.0,
+        "is_tax_inclusive": False,
+        "line_items": [],
+        "citations": {},
+    }))
+    with patch("backend.app.services.extraction_service.get_llm_provider", return_value=dec_llm):
+        dec_ext, _ = ExtractionService.extract_document_data("invoice", pages_data)
+    assert dec_ext["tax_amount"]["value"] is None

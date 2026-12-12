@@ -83,12 +83,21 @@ class FinancialValidationService:
                 else:
                     all_items_checked = False
 
-            # Check 2: Sum of line totals ≈ Subtotal (or Total if subtotal missing)
+            # Check 2: Sum of line totals ≈ Subtotal (or Total if subtotal missing or tax-inclusive shelf pricing)
             if all_items_checked and line_sums > 0:
+                calc_sub = round(line_sums, 2)
                 expected_target = subtotal if subtotal is not None else total_amount
                 target_name = "subtotal" if subtotal is not None else "total_amount"
+                if (
+                    is_tax_inclusive
+                    and total_amount is not None
+                    and subtotal is not None
+                    and abs(calc_sub - subtotal) > self.tolerance
+                    and abs(calc_sub - total_amount) <= self.tolerance
+                ):
+                    expected_target = total_amount
+                    target_name = "total_amount (tax-inclusive line items)"
                 if expected_target is not None:
-                    calc_sub = round(line_sums, 2)
                     var = round(abs(calc_sub - expected_target), 2)
                     status = "PASS" if var <= self.tolerance else "FAIL"
                     if status == "FAIL":
@@ -119,19 +128,24 @@ class FinancialValidationService:
 
         # Check 3: Invoice Total Reconciliation (Subtotal + Tax + Shipping - Discount ≈ Total)
         if subtotal is not None and total_amount is not None:
+            additive_total = round(subtotal + tax_amount + shipping - discount, 2)
+            inclusive_total = round(subtotal + shipping - discount, 2)
             if is_tax_inclusive:
-                calc_total = round(subtotal + shipping - discount, 2)
-                formula_str = "subtotal + shipping - discount (tax inclusive)" if shipping > 0 else "subtotal - discount (tax inclusive)"
+                if abs(additive_total - total_amount) <= self.tolerance:
+                    calc_total = additive_total
+                    formula_str = "subtotal + tax_amount + shipping - discount (tax-inclusive reconciled)" if shipping > 0 else "subtotal + tax_amount - discount (tax-inclusive reconciled)"
+                else:
+                    calc_total = inclusive_total
+                    formula_str = "subtotal + shipping - discount (tax inclusive)" if shipping > 0 else "subtotal - discount (tax inclusive)"
             else:
-                calc_total = round(subtotal + tax_amount + shipping - discount, 2)
+                calc_total = additive_total
                 formula_str = "subtotal + tax_amount + shipping - discount" if shipping > 0 else "subtotal + tax_amount - discount"
 
             var = round(abs(calc_total - total_amount), 2)
             # Also handle alternative where reported subtotal was tax-exclusive or tax already included
             if var > self.tolerance and not is_tax_inclusive:
-                alt_calc = round(subtotal + shipping - discount, 2)
-                if abs(alt_calc - total_amount) <= self.tolerance:
-                    calc_total = alt_calc
+                if abs(inclusive_total - total_amount) <= self.tolerance:
+                    calc_total = inclusive_total
                     formula_str = "subtotal + shipping - discount (detected tax-inclusive)" if shipping > 0 else "subtotal - discount (detected tax-inclusive)"
                     var = 0.0
 

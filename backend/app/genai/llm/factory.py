@@ -9,7 +9,7 @@ from backend.app.genai.llm.providers import (
 )
 
 DEFAULT_MODELS = {
-    "gemini": "gemini-3.5-flash-lite",
+    "gemini": "gemini-2.5-flash",
     "openai": "gpt-4o-mini",
     "groq": "llama-3.3-70b-versatile",
     "openrouter": "google/gemini-2.0-flash-001",
