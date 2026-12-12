@@ -16,7 +16,7 @@ class FinancialValidationService:
 
         doc_type_norm = document_type.lower().strip().replace("-", "_").replace(" ", "_")
 
-        if doc_type_norm == "invoice":
+        if doc_type_norm in ("invoice", "receipt"):
             checks, issues = self._validate_invoice(extracted_data)
         elif doc_type_norm == "balance_sheet":
             checks, issues = self._validate_balance_sheet(extracted_data)
@@ -47,6 +47,7 @@ class FinancialValidationService:
         subtotal = self._get_num(data.get("subtotal"))
         tax_amount = self._get_num(data.get("tax_amount")) or 0.0
         discount = self._get_num(data.get("discount")) or 0.0
+        round_off = self._get_num(data.get("round_off")) or 0.0
         total_amount = self._get_num(data.get("total_amount"))
         cash_paid = self._get_num(data.get("cash_paid"))
         change_due = self._get_num(data.get("change_due"))
@@ -126,41 +127,42 @@ class FinancialValidationService:
 
         shipping = self._get_num(data.get("shipping_amount")) or 0.0
 
-        # Check 3: Invoice Total Reconciliation (Subtotal + Tax + Shipping - Discount ≈ Total)
+        # Check 3: Invoice Total Reconciliation (Subtotal + Tax + Shipping - Discount + Round Off ≈ Total)
         if subtotal is not None and total_amount is not None:
-            additive_total = round(subtotal + tax_amount + shipping - discount, 2)
-            inclusive_total = round(subtotal + shipping - discount, 2)
+            effective_tol = max(self.tolerance, 1.0)
+            additive_total = round(subtotal + tax_amount + shipping - discount + round_off, 2)
+            inclusive_total = round(subtotal + shipping - discount + round_off, 2)
             if is_tax_inclusive:
-                if abs(additive_total - total_amount) <= self.tolerance:
+                if abs(additive_total - total_amount) <= effective_tol:
                     calc_total = additive_total
-                    formula_str = "subtotal + tax_amount + shipping - discount (tax-inclusive reconciled)" if shipping > 0 else "subtotal + tax_amount - discount (tax-inclusive reconciled)"
+                    formula_str = "subtotal + tax_amount + shipping - discount + round_off (tax-inclusive reconciled)" if (shipping > 0 or round_off != 0) else "subtotal + tax_amount - discount (tax-inclusive reconciled)"
                 else:
                     calc_total = inclusive_total
-                    formula_str = "subtotal + shipping - discount (tax inclusive)" if shipping > 0 else "subtotal - discount (tax inclusive)"
+                    formula_str = "subtotal + shipping - discount + round_off (tax inclusive)" if (shipping > 0 or round_off != 0) else "subtotal - discount (tax inclusive)"
             else:
                 calc_total = additive_total
-                formula_str = "subtotal + tax_amount + shipping - discount" if shipping > 0 else "subtotal + tax_amount - discount"
+                formula_str = "subtotal + tax_amount + shipping - discount + round_off" if (shipping > 0 or round_off != 0) else "subtotal + tax_amount - discount"
 
             var = round(abs(calc_total - total_amount), 2)
             # Also handle alternative where reported subtotal was tax-exclusive or tax already included
-            if var > self.tolerance and not is_tax_inclusive:
-                if abs(inclusive_total - total_amount) <= self.tolerance:
+            if var > effective_tol and not is_tax_inclusive:
+                if abs(inclusive_total - total_amount) <= effective_tol:
                     calc_total = inclusive_total
-                    formula_str = "subtotal + shipping - discount (detected tax-inclusive)" if shipping > 0 else "subtotal - discount (detected tax-inclusive)"
-                    var = 0.0
+                    formula_str = "subtotal + shipping - discount + round_off (detected tax-inclusive)" if (shipping > 0 or round_off != 0) else "subtotal - discount (detected tax-inclusive)"
+                    var = round(abs(calc_total - total_amount), 2)
 
-            status = "PASS" if var <= self.tolerance else "FAIL"
+            status = "PASS" if var <= effective_tol else "FAIL"
             if status == "FAIL":
                 issues.append(f"Invoice total reconciliation failed: calculated {calc_total} != reported total {total_amount} (variance: {var})")
             checks.append({
                 "name": "invoice_total_check",
                 "formula": formula_str,
-                "operands": {"subtotal": subtotal, "tax_amount": tax_amount, "shipping": shipping, "discount": discount},
+                "operands": {"subtotal": subtotal, "tax_amount": tax_amount, "shipping": shipping, "discount": discount, "round_off": round_off},
                 "calculated_value": calc_total,
                 "reported_value": total_amount,
                 "variance": var,
                 "status": status,
-                "description": "Reconciliation of subtotal, tax, shipping and discount against total amount"
+                "description": "Reconciliation of subtotal, tax, shipping, discount and round-off against total amount"
             })
         else:
             checks.append({

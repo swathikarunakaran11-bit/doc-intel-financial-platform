@@ -1,5 +1,6 @@
+import base64
 import httpx
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional, Tuple
 
 from backend.app.genai.llm.base import (
     BaseLLMProvider,
@@ -55,6 +56,27 @@ class GeminiProvider(BaseLLMProvider):
         "gemini-3.5-flash-lite",
     )
 
+    @staticmethod
+    def _encode_image_part(img_bytes: bytes, mime_type: str = "image/jpeg") -> Dict[str, Any]:
+        """Encode multimodal image bytes via google.genai Part.from_bytes when installed, or inlineData dict."""
+        try:
+            from google.genai import types as genai_types  # type: ignore
+
+            part = genai_types.Part.from_bytes(data=img_bytes, mime_type=mime_type)
+            inline = getattr(part, "inline_data", None)
+            if inline is not None and getattr(inline, "data", None) is not None:
+                raw_data = inline.data
+                b64 = base64.b64encode(raw_data).decode("ascii") if isinstance(raw_data, (bytes, bytearray)) else str(raw_data)
+                return {"inlineData": {"mimeType": getattr(inline, "mime_type", mime_type) or mime_type, "data": b64}}
+        except Exception:
+            pass
+        return {
+            "inlineData": {
+                "mimeType": mime_type or "image/jpeg",
+                "data": base64.b64encode(img_bytes).decode("ascii"),
+            }
+        }
+
     def _post_gemini(
         self,
         model_name: str,
@@ -62,6 +84,7 @@ class GeminiProvider(BaseLLMProvider):
         user_prompt: str,
         json_mode: bool,
         max_tokens: int,
+        images: Optional[List[Tuple[bytes, str]]] = None,
     ) -> LLMResponse:
         base_url = (self.config.base_url or self.DEFAULT_BASE_URL).rstrip("/")
         url = f"{base_url}/models/{model_name}:generateContent"
@@ -76,9 +99,15 @@ class GeminiProvider(BaseLLMProvider):
         if json_mode:
             generation_config["responseMimeType"] = "application/json"
 
+        user_parts: List[Dict[str, Any]] = [{"text": user_prompt}]
+        if images:
+            for img_bytes, img_mime in images:
+                if img_bytes:
+                    user_parts.append(self._encode_image_part(img_bytes, img_mime or "image/jpeg"))
+
         payload: Dict[str, Any] = {
             "system_instruction": {"parts": [{"text": system_prompt}]},
-            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "contents": [{"role": "user", "parts": user_parts}],
             "generationConfig": generation_config,
         }
 
@@ -110,10 +139,11 @@ class GeminiProvider(BaseLLMProvider):
         user_prompt: str,
         json_mode: bool = False,
         max_tokens: int = 1200,
+        images: Optional[List[Tuple[bytes, str]]] = None,
     ) -> LLMResponse:
         try:
             return self._post_gemini(
-                self.config.model, system_prompt, user_prompt, json_mode, max_tokens
+                self.config.model, system_prompt, user_prompt, json_mode, max_tokens, images=images
             )
         except (LLMUnavailableError, LLMInvalidResponseError) as primary_err:
             # If the primary model returns a transient 503 or retired-model 404, try active fallback models
@@ -123,7 +153,7 @@ class GeminiProvider(BaseLLMProvider):
                     if alt != self.config.model:
                         try:
                             return self._post_gemini(
-                                alt, system_prompt, user_prompt, json_mode, max_tokens
+                                alt, system_prompt, user_prompt, json_mode, max_tokens, images=images
                             )
                         except (LLMUnavailableError, LLMInvalidResponseError):
                             continue
@@ -145,6 +175,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         user_prompt: str,
         json_mode: bool = False,
         max_tokens: int = 1200,
+        images: Optional[List[Tuple[bytes, str]]] = None,
     ) -> LLMResponse:
         base_url = (
             self.config.base_url
@@ -201,6 +232,7 @@ class AnthropicProvider(BaseLLMProvider):
         user_prompt: str,
         json_mode: bool = False,
         max_tokens: int = 1200,
+        images: Optional[List[Tuple[bytes, str]]] = None,
     ) -> LLMResponse:
         base_url = (self.config.base_url or self.DEFAULT_BASE_URL).rstrip("/")
         url = f"{base_url}/messages"

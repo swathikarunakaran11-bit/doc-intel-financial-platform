@@ -3,7 +3,7 @@ import re
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional, Type, TypeVar
+from typing import Any, Dict, List, Optional, Tuple, Type, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
@@ -107,6 +107,7 @@ class BaseLLMProvider(ABC):
         user_prompt: str,
         json_mode: bool = False,
         max_tokens: int = 1200,
+        images: Optional[List[Tuple[bytes, str]]] = None,
     ) -> LLMResponse:
         """Execute LLM request with bounded exponential backoff retries."""
         attempts = max(1, self.config.max_retries + 1)
@@ -115,12 +116,21 @@ class BaseLLMProvider(ABC):
         for attempt in range(attempts):
             start = time.time()
             try:
-                resp = self._send_request(
-                    system_prompt=system_prompt,
-                    user_prompt=user_prompt,
-                    json_mode=json_mode,
-                    max_tokens=max_tokens,
-                )
+                if images:
+                    resp = self._send_request(
+                        system_prompt=system_prompt,
+                        user_prompt=user_prompt,
+                        json_mode=json_mode,
+                        max_tokens=max_tokens,
+                        images=images,
+                    )
+                else:
+                    resp = self._send_request(
+                        system_prompt=system_prompt,
+                        user_prompt=user_prompt,
+                        json_mode=json_mode,
+                        max_tokens=max_tokens,
+                    )
                 resp.latency_ms = max(1, int((time.time() - start) * 1000))
                 if not resp.content or not resp.content.strip():
                     raise LLMInvalidResponseError("LLM returned an empty completion.")
@@ -145,6 +155,7 @@ class BaseLLMProvider(ABC):
         user_prompt: str,
         schema: Type[T],
         max_tokens: int = 2048,
+        images: Optional[List[Tuple[bytes, str]]] = None,
     ) -> tuple[T, LLMResponse]:
         """Generate JSON output and validate it strictly against a Pydantic schema."""
         resp = self.generate(
@@ -152,6 +163,7 @@ class BaseLLMProvider(ABC):
             user_prompt=user_prompt,
             json_mode=True,
             max_tokens=max_tokens,
+            images=images,
         )
         raw_obj = self._extract_json_dict(resp.content)
         resp.parsed_json = raw_obj

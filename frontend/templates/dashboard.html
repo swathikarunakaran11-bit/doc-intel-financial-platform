@@ -302,7 +302,8 @@
           <div class="form-group">
             <label class="form-label" for="documentTypeSelect">Target Document Type *</label>
             <select id="documentTypeSelect" name="document_type" class="form-select" required>
-              <option value="invoice">Invoice (Accounts Payable / Billing)</option>
+              <option value="auto">Auto-Detect Document Type (Recommended)</option>
+              <option value="invoice">Invoice / Thermal Receipt</option>
               <option value="balance_sheet">Balance Sheet (Financial Position)</option>
               <option value="profit_and_loss">Profit &amp; Loss / Income Statement</option>
               <option value="cash_flow_statement">Cash Flow Statement (Operating, Investing, Financing)</option>
@@ -310,9 +311,9 @@
           </div>
 
           <div class="form-group">
-            <label class="form-label">Document File (.pdf, .png, .jpg, max 3 pages) *</label>
+            <label class="form-label">Document File (.pdf, .png, .jpg, .webp, max 3 pages) *</label>
             <div id="dropzone" class="dropzone">
-              <input type="file" id="fileInput" name="file" accept=".pdf,.png,.jpg,.jpeg" style="display: none;" required />
+              <input type="file" id="fileInput" name="file" accept=".pdf,.png,.jpg,.jpeg,.webp" style="display: none;" required />
               <div class="dropzone-icon">
                 <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>

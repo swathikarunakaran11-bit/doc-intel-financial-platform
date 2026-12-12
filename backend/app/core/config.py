@@ -17,8 +17,8 @@ class Settings(BaseSettings):
 
     # File validation constraints
     MAX_PAGE_LIMIT: int = 3
-    ALLOWED_MIME_TYPES: List[str] = ["application/pdf", "image/jpeg", "image/png"]
-    ALLOWED_EXTENSIONS: List[str] = [".pdf", ".jpg", ".jpeg", ".png"]
+    ALLOWED_MIME_TYPES: List[str] = ["application/pdf", "image/jpeg", "image/png", "image/webp"]
+    ALLOWED_EXTENSIONS: List[str] = [".pdf", ".jpg", ".jpeg", ".png", ".webp"]
     MAX_FILE_SIZE_BYTES: int = 15 * 1024 * 1024  # 15 MB
 
     # Validation engine parameters

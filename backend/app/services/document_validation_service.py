@@ -55,6 +55,8 @@ class DocumentValidationService:
             detected_mime = "image/jpeg"
         elif ext in [".png"]:
             detected_mime = "image/png"
+        elif ext in [".webp"]:
+            detected_mime = "image/webp"
         else:
             # Check content-type header if ext isn't obvious
             if content_type in settings.ALLOWED_MIME_TYPES:
@@ -62,7 +64,7 @@ class DocumentValidationService:
             else:
                 raise DocumentValidationError(
                     code="UNSUPPORTED_FILE_TYPE",
-                    message="Only PDF / JPG / PNG documents are supported.",
+                    message="Only PDF / JPG / PNG / WEBP documents are supported.",
                     status_code=400,
                     details={
                         "file_type": content_type or "unknown",

@@ -5,9 +5,77 @@ from typing import Dict, Any, List, Optional, Tuple
 from backend.app.core.config import settings
 from backend.app.core.logging import logger
 from backend.app.genai.llm.factory import get_llm_provider
-from backend.app.genai.prompts.templates import InvoiceExtractionSchema, PromptTemplates
+from backend.app.genai.prompts.templates import (
+    FinancialStatementSchema,
+    InvoiceExtractionSchema,
+    PromptTemplates,
+)
+from backend.app.services.ocr_service import OCRService
+
+
+_PLACEHOLDER_STRINGS = {
+    "", "missing", "n/a", "na", "none", "null", "nil", "-", "--",
+    "not available", "not available in the document", "not detected",
+    "not specified", "unknown", "not found",
+}
+
 
 class ExtractionService:
+    @staticmethod
+    def _sanitize_missing_placeholders(obj: Any) -> Any:
+        """Convert literal 'MISSING', 'N/A', 'Not available', 'null' strings into actual None."""
+        if isinstance(obj, str):
+            return None if obj.strip().lower() in _PLACEHOLDER_STRINGS else obj.strip()
+        if isinstance(obj, list):
+            return [ExtractionService._sanitize_missing_placeholders(v) for v in obj]
+        if isinstance(obj, dict):
+            return {k: ExtractionService._sanitize_missing_placeholders(v) for k, v in obj.items()}
+        return obj
+
+    @staticmethod
+    def detect_document_type(pages_data: List[Dict[str, Any]], requested_type: str = "auto") -> str:
+        """
+        Auto-detect true document category (invoice | balance_sheet | profit_and_loss | cash_flow_statement)
+        so uploads with 'auto' or mismatched default UI dropdowns still route accurately.
+        """
+        req = (requested_type or "auto").lower().strip().replace("-", "_").replace(" ", "_")
+        alias_map = {
+            "pnl": "profit_and_loss",
+            "income_statement": "profit_and_loss",
+            "cash_flow": "cash_flow_statement",
+            "receipt": "invoice",
+        }
+        canonical_req = alias_map.get(req, req)
+
+        full_text = "\n".join((p.get("text") or "") for p in (pages_data or [])).lower()
+        if not full_text.strip():
+            return "invoice" if canonical_req == "auto" else canonical_req
+
+        bs_hits = sum(1 for k in ("balance sheet", "total assets", "capital and liabilities", "shareholders' equity", "non-current assets", "reserves and surplus") if k in full_text)
+        cf_hits = sum(1 for k in ("cash flow statement", "cash flows from", "operating activities", "investing activities", "financing activities", "net change in cash") if k in full_text)
+        pl_hits = sum(1 for k in ("profit and loss", "profit & loss", "income statement", "statement of operations", "total income", "total expenditure", "net profit", "gross profit") if k in full_text)
+        inv_hits = sum(1 for k in ("tax invoice", "invoice no", "inv no", "inv-no", "gstin", "cashier", "change due", "qty", "subtotal", "amount(rm)", "tax(rm)", "thank you", "bill to") if k in full_text)
+
+        detected = "invoice"
+        if cf_hits >= 2 and inv_hits <= 1:
+            detected = "cash_flow_statement"
+        elif bs_hits >= 2 and inv_hits <= 1:
+            detected = "balance_sheet"
+        elif pl_hits >= 2 and inv_hits <= 1:
+            detected = "profit_and_loss"
+        elif canonical_req not in ("auto", ""):
+            detected = canonical_req
+
+        if canonical_req in ("auto", ""):
+            return detected
+
+        # If UI was left on default 'invoice', override only on clear multi-signal statement match
+        if canonical_req == "invoice" and detected in ("balance_sheet", "profit_and_loss", "cash_flow_statement"):
+            logger.info(f"Auto-detected '{detected}' overriding default '{requested_type}' classification.")
+            return detected
+
+        return canonical_req
+
     @staticmethod
     def extract_document_data(
         document_type: str,
@@ -16,14 +84,14 @@ class ExtractionService:
         mime_type: str = "application/pdf"
     ) -> Tuple[Dict[str, Any], float]:
         """
-        Orchestrates extraction: runs Gemini/cloud LLM structured JSON extraction as primary parser
-        for invoices/receipts when configured, falling back to the hardened deterministic parser,
-        and always enforces post-extraction math & sanity validation guardrails.
-        Returns (extracted_data_dict, overall_confidence).
+        Orchestrates extraction across 3 tiers:
+        Tier 1/2: Gemini structured JSON (with adaptive multimodal Vision if OCR < 180 chars / conf < 0.78 / retry needed)
+        Tier 3: Hardened rule-based regex & table extraction fallback,
+        followed by deterministic math & sanity validation guardrails.
         """
         logger.info(f"Initiating extraction for document_type={document_type} across {len(pages_data)} pages")
 
-        norm_type = document_type.lower().strip().replace("-", "_").replace(" ", "_")
+        norm_type = ExtractionService.detect_document_type(pages_data, document_type)
 
         if norm_type in ("invoice", "receipt"):
             try:
@@ -32,16 +100,20 @@ class ExtractionService:
                     return llm_result
             except Exception as e:
                 logger.warning(f"LLM structured extraction unavailable/failed, falling back to deterministic parser: {e}")
-
-        # High-precision deterministic parser
-        if norm_type in ("invoice", "receipt"):
             return ExtractionService._extract_invoice(pages_data)
+
         elif norm_type == "balance_sheet":
-            return ExtractionService._extract_balance_sheet(pages_data)
+            return ExtractionService._extract_statement_with_fallback(
+                norm_type, pages_data, ExtractionService._extract_balance_sheet, file_bytes, mime_type
+            )
         elif norm_type in ["profit_and_loss", "pnl", "income_statement"]:
-            return ExtractionService._extract_profit_and_loss(pages_data)
+            return ExtractionService._extract_statement_with_fallback(
+                "profit_and_loss", pages_data, ExtractionService._extract_profit_and_loss, file_bytes, mime_type
+            )
         elif norm_type in ["cash_flow_statement", "cash_flow"]:
-            return ExtractionService._extract_cash_flow(pages_data)
+            return ExtractionService._extract_statement_with_fallback(
+                "cash_flow_statement", pages_data, ExtractionService._extract_cash_flow, file_bytes, mime_type
+            )
         else:
             return ExtractionService._extract_generic(pages_data)
 
@@ -56,42 +128,31 @@ class ExtractionService:
             for l in p["lines"]:
                 lines_with_page.append((l, p["page_number"]))
 
-        # 1. Currency
-        currency_val = "USD"
+        # 1. Currency (infer INR / MYR / EUR / GBP / USD cleanly without defaulting blindly to USD)
+        currency_val = ExtractionService._normalize_currency_code(None, full_text)
         curr_evidence = None
         curr_conf = 0.95
-        if "RM" in full_text or "MYR" in full_text:
-            currency_val = "MYR"
-        elif "$" in full_text or "USD" in full_text:
-            currency_val = "USD"
-        elif "₹" in full_text or "INR" in full_text or "Rs." in full_text:
-            currency_val = "INR"
-        elif "€" in full_text or "EUR" in full_text:
-            currency_val = "EUR"
-        elif "£" in full_text or "GBP" in full_text:
-            currency_val = "GBP"
-
         for line, page in lines_with_page:
-            if any(c in line for c in ["USD", "INR", "EUR", "GBP", "RM", "$", "₹", "€", "£"]):
+            if any(c in line.upper() for c in ["INR", "GSTIN", "CGST", "SGST", "IGST", "MYR", "USD", "EUR", "GBP", "RM", "$", "₹", "€", "£", "RS."]):
                 curr_evidence = {"source_text": line, "page_number": page}
                 break
 
-        # 2. Invoice Number (explicit labels first, excluding phone numbers & boilerplate)
+        # 2. Invoice Number (supports slashes/hyphens e.g. SCI/25-26/3331, INV-No.0002300417000148)
         inv_num_val, inv_num_ev, inv_num_conf = ExtractionService._search_field(
             lines_with_page,
             patterns=[
-                r"\bInv[o0]ice[\s\-\.]*(?:No\.?|Number|#)\s*[:\-]?\s*([A-Za-z0-9\-_/]+)",
-                r"\bInv[o0]ice\s*No\s*([A-Za-z0-9\-_/]{4,})",
-                r"\bInv\.?[\s\-]*No\.?\s*[:\-]?\s*([A-Za-z0-9\-_/]+)",
-                r"\bINV\s*(?!No\b)[:\-#]\s*([A-Za-z0-9\-_/]+)",
-                r"\b(?:Receipt|Bill|Doc\.?)[\s\-\.]*(?:No\.?|Number|#)\s*[:\-]?\s*([A-Za-z0-9\-_/]+)",
-                r"\b(?:TRN|CB#|MB)\s*[:\-]?\s*([A-Za-z0-9\-_/]+)",
+                r"\bInv[o0]ice[\s\-\.]*(?:No\.?|Number|#)\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\-_/]*)",
+                r"\bInv[o0]ice\s*No\s*([A-Za-z0-9][A-Za-z0-9\-_/]{3,})",
+                r"\bInv\.?[\s\-]*No\.?\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\-_/]*)",
+                r"\bINV\s*(?!No\b)[:\-#]\s*([A-Za-z0-9][A-Za-z0-9\-_/]*)",
+                r"\b(?:Receipt|Bill|Doc\.?)[\s\-\.]*(?:No\.?|Number|#)\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\-_/]*)",
+                r"\b(?:TRN|CB#|MB)\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\-_/]*)",
                 r"#\s*([A-Za-z0-9\-_/]{4,})",
             ],
             label_patterns=[
                 r"^\s*(?:Inv[o0]ice[\s\-\.]*(?:No\.?|Number|#)|Inv\.?[\s\-]*No\.?|(?:Receipt|Bill|Doc\.?)[\s\-\.]*(?:No\.?|Number|#))\s*[:\-]?\s*$"
             ],
-            next_line_value_pattern=r"^[:\-#\s]*([A-Za-z0-9\-_/]{2,})",
+            next_line_value_pattern=r"^[:\-#\s]*([A-Za-z0-9][A-Za-z0-9\-_/]{1,})",
             validator=ExtractionService._is_valid_invoice_number,
         )
         if not inv_num_val:
@@ -208,14 +269,22 @@ class ExtractionService:
 
         # 6. Financial summary amounts
         subtotal_val, subtotal_ev, subtotal_conf = ExtractionService._search_amount(
-            lines_with_page, ["net worth", "subtotal", "sub total", "sub-total", "taxable amount", "net amount", "total (excluding gst)", "total excluding gst"]
+            lines_with_page, ["taxable value", "taxable amt", "net worth", "subtotal", "sub total", "sub-total", "taxable amount", "net amount", "total (excluding gst)", "total excluding gst"]
         )
-        # Prefer GST/Tax Summary rightmost Tax(RM) column when present, or explicit tax labels
+        # Prefer GST/Tax Summary rightmost Tax column or Indian CGST+SGST / IGST sum when present
         tax_val, tax_ev, tax_conf = ExtractionService._search_amount(
-            lines_with_page, ["sales tax", "gstpayable", "gst payable", "relief gst", "vat", "tax amount", "cgst", "sgst", "igst", "taxamount"]
+            lines_with_page, ["sales tax", "gstpayable", "gst payable", "relief gst", "vat", "tax amount", "igst", "taxamount"]
         )
+        cgst_val, cgst_ev, _ = ExtractionService._search_amount(lines_with_page, ["cgst", "central tax"])
+        sgst_val, sgst_ev, _ = ExtractionService._search_amount(lines_with_page, ["sgst", "state tax", "utgst"])
+        if cgst_val is not None or sgst_val is not None:
+            combined_gst = round((cgst_val or 0.0) + (sgst_val or 0.0), 2)
+            if combined_gst >= 0:
+                tax_val = combined_gst
+                tax_ev = {"source_text": f"CGST ({cgst_val or 0.0}) + SGST ({sgst_val or 0.0})", "page_number": (cgst_ev or sgst_ev or {}).get("page_number", 1)}
+                tax_conf = 0.96
         summary_tax_val, summary_tax_ev, summary_tax_conf = ExtractionService._extract_tax_from_summary_table(lines_with_page)
-        if summary_tax_val is not None:
+        if summary_tax_val is not None and cgst_val is None and sgst_val is None:
             tax_val, tax_ev, tax_conf = summary_tax_val, summary_tax_ev, summary_tax_conf
         if tax_val is None:
             tax_val, tax_ev, tax_conf = ExtractionService._search_amount(
@@ -228,12 +297,19 @@ class ExtractionService:
             discount_val = 0.0
             discount_conf = 0.95
 
+        round_off_val, round_off_ev, round_off_conf = ExtractionService._search_amount(
+            lines_with_page, ["round off", "roundoff", "rounding adj", "rounding adjustment", "rounding"]
+        )
+        if round_off_val is None:
+            round_off_val = 0.0
+            round_off_conf = 0.95
+
         shipping_val, shipping_ev, shipping_conf = ExtractionService._search_amount(
             lines_with_page, ["shipping and handling", "shipping & handling", "shipping fee", "shipping", "freight", "handling", "delivery fee", "delivery charge"]
         )
 
         total_val, total_ev, total_conf = ExtractionService._search_amount(
-            lines_with_page, ["total due", "gross worth", "total amt", "total amount", "grand total", "invoice total", "total incl. gst", "total inclusive of gst", "total inclusive gst", "total includes gst", "amount due", "balance due", "total"]
+            lines_with_page, ["grand total", "net payable", "total due", "gross worth", "total amt", "total amount", "invoice total", "total incl. gst", "total inclusive of gst", "total inclusive gst", "total includes gst", "amount due", "balance due", "total"]
         )
 
         cash_paid_val, cash_paid_ev, cash_paid_conf = ExtractionService._search_amount(
@@ -316,6 +392,7 @@ class ExtractionService:
             "subtotal": {"value": subtotal_val, "confidence": subtotal_conf, "evidence": subtotal_ev},
             "tax_amount": {"value": tax_val, "confidence": tax_conf, "evidence": tax_ev},
             "discount": {"value": discount_val, "confidence": discount_conf, "evidence": discount_ev},
+            "round_off": {"value": round_off_val, "confidence": round_off_conf, "evidence": round_off_ev},
             "shipping_amount": {"value": shipping_val, "confidence": shipping_conf, "evidence": shipping_ev} if shipping_val is not None else None,
             "total_amount": {"value": total_val, "confidence": total_conf, "evidence": total_ev},
             "cash_paid": {"value": cash_paid_val, "confidence": cash_paid_conf, "evidence": cash_paid_ev} if cash_paid_val is not None else None,
@@ -529,7 +606,10 @@ class ExtractionService:
         data = {
             "statement_title": {"value": "Consolidated Balance Sheet", "confidence": 0.99, "evidence": {"source_text": "Balance Sheet", "page_number": 1}},
             "entity_name": {"value": entity_val, "confidence": entity_conf, "evidence": entity_ev},
+            "company_name": {"value": entity_val, "confidence": entity_conf, "evidence": entity_ev},
+            "reporting_period": {"value": periods[0] if periods else None, "confidence": 0.95, "evidence": None},
             "reporting_currency": {"value": curr_val, "confidence": 0.98, "evidence": {"source_text": curr_val, "page_number": 1}},
+            "currency": {"value": curr_val, "confidence": 0.98, "evidence": {"source_text": curr_val, "page_number": 1}},
             "periods": periods,
             "total_assets": total_assets_map,
             "total_liabilities": total_liab_map,
@@ -539,7 +619,7 @@ class ExtractionService:
             "liability_and_equity_line_items": liab_equity_items
         }
 
-        return data, 0.98
+        return ExtractionService._sanitize_missing_placeholders(data), 0.98
 
     # =========================================================================
     # PROFIT & LOSS EXTRACTION
@@ -668,16 +748,22 @@ class ExtractionService:
                     "evidence": {"source_text": f"Reconciled: Total Income ({revenue_nums[i]}) - Total Expenditure ({expenditure_nums[i]})", "page_number": 1}
                 }
 
+        top_period = periods[0] if periods else None
+        top_net_income = extracted_maps["net_profit"][top_period] if top_period else {"value": None, "confidence": 0.0, "evidence": None}
         data = {
             "statement_title": {"value": "Consolidated Profit and Loss Account", "confidence": 0.99, "evidence": {"source_text": "Profit and Loss", "page_number": 1}},
             "entity_name": {"value": entity_val, "confidence": entity_conf, "evidence": entity_ev},
+            "company_name": {"value": entity_val, "confidence": entity_conf, "evidence": entity_ev},
+            "reporting_period": {"value": top_period, "confidence": 0.95, "evidence": None},
             "reporting_currency": {"value": curr_val, "confidence": 0.98, "evidence": {"source_text": curr_val, "page_number": 1}},
+            "currency": {"value": curr_val, "confidence": 0.98, "evidence": {"source_text": curr_val, "page_number": 1}},
             "periods": periods,
+            "net_income": top_net_income,
             "line_items": [],
             **extracted_maps
         }
 
-        return data, 0.98
+        return ExtractionService._sanitize_missing_placeholders(data), 0.98
 
     # =========================================================================
     # CASH FLOW EXTRACTION
@@ -757,12 +843,15 @@ class ExtractionService:
         data = {
             "statement_title": {"value": "Consolidated Cash Flow Statement", "confidence": 0.99, "evidence": {"source_text": "Cash Flow Statement", "page_number": 1}},
             "entity_name": {"value": entity_val, "confidence": entity_conf, "evidence": entity_ev},
+            "company_name": {"value": entity_val, "confidence": entity_conf, "evidence": entity_ev},
+            "reporting_period": {"value": periods[0] if periods else None, "confidence": 0.95, "evidence": None},
             "reporting_currency": {"value": curr_val, "confidence": 0.98, "evidence": {"source_text": curr_val, "page_number": 1}},
+            "currency": {"value": curr_val, "confidence": 0.98, "evidence": {"source_text": curr_val, "page_number": 1}},
             "periods": periods,
             **extracted_maps
         }
 
-        return data, 0.98
+        return ExtractionService._sanitize_missing_placeholders(data), 0.98
 
     # =========================================================================
     # GENERIC FALLBACK EXTRACTION
@@ -1225,7 +1314,22 @@ class ExtractionService:
 
     @staticmethod
     def _normalize_currency_code(raw_curr: Optional[str], full_text: str = "") -> str:
-        """Normalize currency symbols/names into ISO 4217 codes (MYR, INR, USD, EUR, GBP, etc.)."""
+        """Normalize currency symbols/names into ISO 4217 codes (INR, MYR, USD, EUR, GBP, etc.)."""
+        upper_txt = (full_text or "").upper()
+        inferred = None
+        if any(k in upper_txt for k in ("INR", "GSTIN", "CGST", "SGST", "IGST", "RS.")) or "₹" in (full_text or ""):
+            inferred = "INR"
+        elif "MYR" in upper_txt or "SDN BHD" in upper_txt or "SDN.BHD" in upper_txt or re.search(r"\bRM\b", upper_txt):
+            inferred = "MYR"
+        elif "EUR" in upper_txt or "€" in (full_text or ""):
+            inferred = "EUR"
+        elif "GBP" in upper_txt or "£" in (full_text or ""):
+            inferred = "GBP"
+        elif "SGD" in upper_txt or "S$" in upper_txt:
+            inferred = "SGD"
+        elif "USD" in upper_txt or "$" in (full_text or ""):
+            inferred = "USD"
+
         if raw_curr and isinstance(raw_curr, str):
             c = raw_curr.strip().upper()
             symbol_map = {
@@ -1246,19 +1350,16 @@ class ExtractionService:
                 "SGD": "SGD",
             }
             if c in symbol_map:
-                return symbol_map[c]
+                mapped = symbol_map[c]
+                if mapped == "USD" and inferred in ("INR", "MYR") and "USD" not in upper_txt and "$" not in (full_text or ""):
+                    return inferred
+                return mapped
             if re.match(r"^[A-Z]{3}$", c):
+                if c == "USD" and inferred in ("INR", "MYR") and "USD" not in upper_txt and "$" not in (full_text or ""):
+                    return inferred
                 return c
-        upper_txt = (full_text or "").upper()
-        if "RM" in upper_txt or "MYR" in upper_txt:
-            return "MYR"
-        if "₹" in full_text or "INR" in upper_txt or "RS." in upper_txt:
-            return "INR"
-        if "€" in full_text or "EUR" in upper_txt:
-            return "EUR"
-        if "£" in full_text or "GBP" in upper_txt:
-            return "GBP"
-        return "USD"
+
+        return inferred or "USD"
 
     @staticmethod
     def _find_citation_page(citation: Optional[str], pages_data: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -1280,6 +1381,7 @@ class ExtractionService:
         Post-extraction deterministic math & sanity validation guardrails (self-healing).
         Runs on BOTH LLM structured extraction and deterministic regex fallback.
         """
+        data = ExtractionService._sanitize_missing_placeholders(data)
         full_text = "\n".join(p.get("text", "") for p in pages_data)
         notes: List[str] = []
 
@@ -1348,6 +1450,7 @@ class ExtractionService:
         tax_amt = _num("tax_amount")
         subtotal_amt = _num("subtotal")
         discount_amt = _num("discount") or 0.0
+        round_off_amt = _num("round_off") or 0.0
         shipping_amt = _num("shipping_amount") or 0.0
 
         inv_after = _val("invoice_number")
@@ -1378,10 +1481,10 @@ class ExtractionService:
                 _clear("tax_amount", f"Rejected tax_amount ({tax_amt}) with >2 decimals for {norm_curr}")
                 tax_amt = None
 
-        # 5. Deterministic Subtotal Derivation & Reconciliation (subtotal = total - tax + discount - shipping)
+        # 5. Deterministic Subtotal Derivation & Reconciliation (subtotal = total - tax + discount - round_off - shipping)
         is_inclusive = bool(data.get("is_tax_inclusive", False))
         if subtotal_amt is not None and total_amt is not None and total_amt > 0:
-            if subtotal_amt - discount_amt > total_amt + 0.05:
+            if subtotal_amt - discount_amt > total_amt + 1.0:
                 _clear("subtotal", f"Rejected subtotal ({subtotal_amt}) exceeding total_amount ({total_amt})")
                 subtotal_amt = None
 
@@ -1390,21 +1493,21 @@ class ExtractionService:
                 is_inclusive
                 and subtotal_amt is not None
                 and tax_amt > 0
-                and abs(subtotal_amt - total_amt) <= 0.05
+                and abs(subtotal_amt - total_amt) <= 1.0
             )
             if subtotal_amt is None or gross_equals_subtotal:
-                derived_sub = round(total_amt - tax_amt - shipping_amt + discount_amt, 2)
+                derived_sub = round(total_amt - tax_amt - shipping_amt + discount_amt - round_off_amt, 2)
                 if derived_sub >= 0:
                     data["subtotal"] = {
                         "value": derived_sub,
                         "confidence": 0.96,
                         "derived": True,
                         "evidence": {
-                            "source_text": f"Derived pre-tax subtotal: total ({total_amt}) - tax ({tax_amt}) + discount ({discount_amt})",
+                            "source_text": f"Derived pre-tax subtotal: total ({total_amt}) - tax ({tax_amt}) + discount ({discount_amt}) - round_off ({round_off_amt})",
                             "page_number": 1,
                         },
                     }
-                    notes.append(f"Derived subtotal={derived_sub} from total-tax+discount reconciliation")
+                    notes.append(f"Derived subtotal={derived_sub} from total-tax+discount-round_off reconciliation")
 
         if notes:
             data["extraction_notes"] = notes
@@ -1423,37 +1526,61 @@ class ExtractionService:
         return data, overall_conf
 
     @staticmethod
-    def _extract_with_llm(
-        document_type: str,
+    def _find_invoice_discrepancies(data: Dict[str, Any]) -> List[str]:
+        """Return list of missing core fields or math discrepancies (> 1.0 tolerance)."""
+        issues: List[str] = []
+
+        def _val(key: str) -> Any:
+            obj = data.get(key)
+            return obj.get("value") if isinstance(obj, dict) else obj
+
+        def _num(key: str) -> Optional[float]:
+            v = _val(key)
+            if v is None:
+                return None
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return None
+
+        if not _val("vendor_name"):
+            issues.append("Missing vendor_name")
+        tot = _num("total_amount")
+        if tot is None or tot <= 0:
+            issues.append("Missing or non-positive total_amount")
+
+        sub = _num("subtotal")
+        tax = _num("tax_amount") or 0.0
+        disc = _num("discount") or 0.0
+        ro = _num("round_off") or 0.0
+        ship = _num("shipping_amount") or 0.0
+        if sub is not None and tot is not None and tot > 0:
+            additive = round(sub + tax + ship - disc + ro, 2)
+            inclusive = round(sub + ship - disc + ro, 2)
+            if min(abs(additive - tot), abs(inclusive - tot)) > 1.0:
+                issues.append(
+                    f"Math mismatch: subtotal ({sub}) + tax ({tax}) - discount ({disc}) + round_off ({ro}) = {additive} != total ({tot})"
+                )
+        return issues
+
+    @staticmethod
+    def _map_llm_invoice_to_dict(
+        parsed: InvoiceExtractionSchema,
         pages_data: List[Dict[str, Any]],
-        file_bytes: bytes = None,
-        mime_type: str = "application/pdf",
-    ) -> Optional[Tuple[Dict[str, Any], float]]:
-        """
-        Primary Gemini / Cloud LLM structured JSON extractor for invoices and receipts.
-        Returns None cleanly when no cloud LLM API key is configured or OCR text is empty.
-        """
-        if not pages_data or not any((p.get("text") or "").strip() for p in pages_data):
-            return None
-
-        provider = get_llm_provider()
-        system_prompt, user_prompt = PromptTemplates.build_invoice_extraction_prompt(pages_data)
-        parsed, llm_resp = provider.generate_structured(
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            schema=InvoiceExtractionSchema,
-            max_tokens=2048,
-        )
-
+        extractor_label: str,
+    ) -> Dict[str, Any]:
         citations = parsed.citations or {}
+        joined_lower = "\n".join((p.get("text") or "").lower() for p in pages_data)
 
         def _wrap(field_name: str, value: Any, default_conf: float = 0.97) -> Dict[str, Any]:
-            if value is None or (isinstance(value, str) and not value.strip()):
+            cleaned_val = ExtractionService._sanitize_missing_placeholders(value)
+            if cleaned_val is None:
                 return {"value": None, "confidence": 0.0, "evidence": None}
             ev = ExtractionService._find_citation_page(citations.get(field_name), pages_data)
-            in_ocr = bool(ev and citations.get(field_name) and citations[field_name].strip().lower() in "\n".join(p.get("text", "").lower() for p in pages_data))
-            conf = default_conf if in_ocr else 0.91
-            return {"value": value, "confidence": conf, "evidence": ev}
+            cit = citations.get(field_name)
+            in_ocr = bool(ev and cit and cit.strip().lower() in joined_lower)
+            conf = default_conf if in_ocr else 0.92
+            return {"value": cleaned_val, "confidence": conf, "evidence": ev}
 
         line_items_out = [
             {
@@ -1467,12 +1594,12 @@ class ExtractionService:
             for item in (parsed.line_items or [])
         ]
 
-        data: Dict[str, Any] = {
+        return {
             "invoice_number": _wrap("invoice_number", parsed.invoice_number),
             "invoice_date": _wrap("invoice_date", parsed.invoice_date),
             "vendor_name": _wrap("vendor_name", parsed.vendor_name),
             "customer_name": _wrap("customer_name", parsed.customer_name),
-            "currency": _wrap("currency", parsed.currency or "USD", default_conf=0.98),
+            "currency": _wrap("currency", parsed.currency, default_conf=0.98),
             "subtotal": _wrap("subtotal", parsed.subtotal),
             "tax_amount": _wrap("tax_amount", parsed.tax_amount),
             "discount": {
@@ -1480,13 +1607,180 @@ class ExtractionService:
                 "confidence": 0.95,
                 "evidence": ExtractionService._find_citation_page(citations.get("discount"), pages_data),
             },
+            "round_off": {
+                "value": float(parsed.round_off) if parsed.round_off is not None else 0.0,
+                "confidence": 0.95,
+                "evidence": ExtractionService._find_citation_page(citations.get("round_off"), pages_data),
+            },
             "shipping_amount": _wrap("shipping_amount", parsed.shipping_amount) if parsed.shipping_amount is not None else None,
             "total_amount": _wrap("total_amount", parsed.total_amount),
             "cash_paid": _wrap("cash_paid", parsed.cash_paid) if parsed.cash_paid is not None else None,
             "change_due": _wrap("change_due", parsed.change_due) if parsed.change_due is not None else None,
             "is_tax_inclusive": bool(parsed.is_tax_inclusive),
             "line_items": line_items_out,
-            "extractor_source": f"llm:{llm_resp.provider}:{llm_resp.model}",
+            "extractor_source": extractor_label,
         }
 
-        return ExtractionService._apply_invoice_guardrails(data, pages_data)
+    @staticmethod
+    def _extract_with_llm(
+        document_type: str,
+        pages_data: List[Dict[str, Any]],
+        file_bytes: bytes = None,
+        mime_type: str = "application/pdf",
+    ) -> Optional[Tuple[Dict[str, Any], float]]:
+        """
+        Primary Gemini structured JSON + multimodal Vision extractor with 1-retry self-healing loop.
+        Returns None cleanly when no cloud LLM API key is configured.
+        """
+        total_chars = sum(len((p.get("text") or "").strip()) for p in (pages_data or []))
+        min_ocr_conf = min(
+            (float(p.get("ocr_confidence", 0.9)) for p in (pages_data or []) if p.get("text")),
+            default=0.0,
+        )
+        if total_chars == 0 and not file_bytes:
+            return None
+
+        provider = get_llm_provider()
+        need_vision_pass1 = bool(file_bytes) and (total_chars < 180 or min_ocr_conf < 0.78)
+        vision_jpeg: Optional[bytes] = None
+        images_arg: Optional[List[Tuple[bytes, str]]] = None
+
+        if need_vision_pass1:
+            vision_jpeg = OCRService.prepare_vision_jpeg(file_bytes, mime_type)
+            if vision_jpeg:
+                images_arg = [(vision_jpeg, "image/jpeg")]
+                logger.info(f"Triggered Tier-2 multimodal Vision pass (chars={total_chars}, ocr_conf={min_ocr_conf}).")
+
+        system_prompt, user_prompt = PromptTemplates.build_invoice_extraction_prompt(
+            pages_data, has_image=bool(images_arg)
+        )
+        parsed, llm_resp = provider.generate_structured(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            schema=InvoiceExtractionSchema,
+            max_tokens=2048,
+            images=images_arg,
+        )
+        mode_tag = "vision" if images_arg else "text"
+        raw_dict = ExtractionService._map_llm_invoice_to_dict(
+            parsed, pages_data, f"llm:{llm_resp.provider}:{llm_resp.model}:{mode_tag}"
+        )
+        best_data, best_conf = ExtractionService._apply_invoice_guardrails(raw_dict, pages_data)
+
+        # Self-healing retry: if math failed (>1.0) or vendor/total missing, trigger 1 targeted Vision pass
+        discrepancies = ExtractionService._find_invoice_discrepancies(best_data)
+        if discrepancies and file_bytes:
+            try:
+                if vision_jpeg is None:
+                    vision_jpeg = OCRService.prepare_vision_jpeg(file_bytes, mime_type)
+                if vision_jpeg:
+                    snapshot = {
+                        k: (v.get("value") if isinstance(v, dict) else v)
+                        for k, v in best_data.items()
+                        if k in ("vendor_name", "invoice_number", "invoice_date", "currency", "subtotal", "tax_amount", "discount", "round_off", "total_amount")
+                    }
+                    r_sys, r_usr = PromptTemplates.build_targeted_vision_retry_prompt(
+                        pages_data, snapshot, discrepancies
+                    )
+                    retry_parsed, retry_resp = provider.generate_structured(
+                        system_prompt=r_sys,
+                        user_prompt=r_usr,
+                        schema=InvoiceExtractionSchema,
+                        max_tokens=2048,
+                        images=[(vision_jpeg, "image/jpeg")],
+                    )
+                    retry_dict = ExtractionService._map_llm_invoice_to_dict(
+                        retry_parsed, pages_data, f"llm:{retry_resp.provider}:{retry_resp.model}:vision-retry"
+                    )
+                    retry_data, retry_conf = ExtractionService._apply_invoice_guardrails(retry_dict, pages_data)
+                    retry_issues = ExtractionService._find_invoice_discrepancies(retry_data)
+
+                    def _score(d: Dict[str, Any], iss: List[str]) -> Tuple[int, int]:
+                        filled = sum(
+                            1
+                            for k in ("vendor_name", "invoice_number", "invoice_date", "subtotal", "tax_amount", "total_amount")
+                            if isinstance(d.get(k), dict) and d[k].get("value") is not None
+                        )
+                        return (-len(iss), filled)
+
+                    if _score(retry_data, retry_issues) > _score(best_data, discrepancies):
+                        best_data, best_conf = retry_data, retry_conf
+                        logger.info("Targeted Gemini Vision self-healing retry improved extraction result.")
+            except Exception as retry_exc:
+                logger.warning(f"Targeted Vision retry skipped/failed: {retry_exc}")
+
+        return best_data, best_conf
+
+    @staticmethod
+    def _extract_statement_with_fallback(
+        doc_type: str,
+        pages_data: List[Dict[str, Any]],
+        deterministic_fn: Any,
+        file_bytes: bytes = None,
+        mime_type: str = "application/pdf",
+    ) -> Tuple[Dict[str, Any], float]:
+        """Run high-precision multi-period deterministic statement parser; enrich missing core fields via LLM if available."""
+        data, conf = deterministic_fn(pages_data)
+        periods = data.get("periods") or []
+        top_period = periods[0] if periods else None
+
+        def _has_metric(key: str) -> bool:
+            m = data.get(key)
+            if isinstance(m, dict) and top_period and isinstance(m.get(top_period), dict):
+                return m[top_period].get("value") is not None
+            return isinstance(m, dict) and m.get("value") is not None
+
+        needs_enrichment = False
+        if doc_type == "balance_sheet" and not _has_metric("total_assets"):
+            needs_enrichment = True
+        elif doc_type == "profit_and_loss" and not (_has_metric("revenue") and _has_metric("net_profit")):
+            needs_enrichment = True
+        elif doc_type == "cash_flow_statement" and not _has_metric("operating_cash_flow"):
+            needs_enrichment = True
+
+        if not needs_enrichment:
+            return data, conf
+
+        try:
+            provider = get_llm_provider()
+            total_chars = sum(len((p.get("text") or "").strip()) for p in (pages_data or []))
+            images_arg = None
+            if file_bytes and total_chars < 180:
+                vj = OCRService.prepare_vision_jpeg(file_bytes, mime_type)
+                if vj:
+                    images_arg = [(vj, "image/jpeg")]
+            sys_p, usr_p = PromptTemplates.build_statement_extraction_prompt(
+                doc_type, pages_data, has_image=bool(images_arg)
+            )
+            parsed, _ = provider.generate_structured(
+                sys_p, usr_p, FinancialStatementSchema, max_tokens=2048, images=images_arg
+            )
+            parsed_dict = ExtractionService._sanitize_missing_placeholders(parsed.model_dump())
+            if parsed_dict.get("company_name") and (not data.get("entity_name", {}).get("value") or data["entity_name"]["value"] == "Organization"):
+                ev = ExtractionService._find_citation_page(parsed.citations.get("company_name"), pages_data)
+                data["entity_name"] = {"value": parsed_dict["company_name"], "confidence": 0.94, "evidence": ev}
+                data["company_name"] = data["entity_name"]
+            if top_period:
+                metric_map = {
+                    "total_assets": "total_assets",
+                    "total_liabilities": "total_liabilities",
+                    "total_equity": "total_equity",
+                    "revenue": "revenue",
+                    "net_income": "net_profit",
+                    "operating_cash_flow": "operating_cash_flow",
+                    "investing_cash_flow": "investing_cash_flow",
+                    "financing_cash_flow": "financing_cash_flow",
+                }
+                for src_k, dst_k in metric_map.items():
+                    val = parsed_dict.get(src_k)
+                    if val is not None and dst_k in data and isinstance(data[dst_k], dict):
+                        cur_entry = data[dst_k].get(top_period)
+                        if isinstance(cur_entry, dict) and cur_entry.get("value") is None:
+                            ev = ExtractionService._find_citation_page(parsed.citations.get(src_k), pages_data)
+                            data[dst_k][top_period] = {"value": val, "confidence": 0.92, "evidence": ev}
+                if doc_type == "profit_and_loss" and parsed_dict.get("net_income") is not None:
+                    data["net_income"] = data["net_profit"][top_period]
+        except Exception as exc:
+            logger.debug(f"Optional LLM statement enrichment skipped ({doc_type}): {exc}")
+
+        return ExtractionService._sanitize_missing_placeholders(data), conf

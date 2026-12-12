@@ -90,13 +90,23 @@ def health_check(db: Session = Depends(get_db)):
 )
 async def process_document(
     background_tasks: BackgroundTasks,
-    file: UploadFile = File(..., description="Document file in PDF, JPG, or PNG format (max 3 pages)"),
-    document_type: str = Form(..., description="Type of document: invoice | balance_sheet | profit_and_loss | cash_flow_statement"),
+    file: UploadFile = File(..., description="Document file in PDF, JPG, PNG, or WEBP format (max 3 pages)"),
+    document_type: str = Form("auto", description="Type of document: auto | invoice | receipt | balance_sheet | profit_and_loss | income_statement | cash_flow_statement"),
     sync: bool = Query(False, description="Run synchronously instead of queueing a background job"),
     db: Session = Depends(get_db),
     owner_id: str = Depends(get_current_owner),
 ):
-    valid_types = ["invoice", "balance_sheet", "profit_and_loss", "cash_flow_statement", "pnl", "cash_flow"]
+    valid_types = [
+        "auto",
+        "invoice",
+        "receipt",
+        "balance_sheet",
+        "profit_and_loss",
+        "income_statement",
+        "cash_flow_statement",
+        "pnl",
+        "cash_flow",
+    ]
     norm_doc_type = document_type.lower().strip().replace("-", "_").replace(" ", "_")
     if norm_doc_type not in valid_types:
         return JSONResponse(

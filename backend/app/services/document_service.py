@@ -66,14 +66,16 @@ class DocumentService:
 
         ocr_used = any(p.get("ocr_applied", False) for p in pages_data)
 
+        effective_doc_type = ExtractionService.detect_document_type(pages_data, requested_type=document_type)
+
         if progress_cb:
-            progress_cb("extracting", 55, "Extracting structured financial fields & tables...")
+            progress_cb("extracting", 55, f"Extracting structured financial fields ({effective_doc_type})...")
 
         try:
             extracted_data, overall_confidence = ExtractionService.extract_document_data(
-                document_type=document_type,
+                document_type=effective_doc_type,
                 pages_data=pages_data,
-                file_bytes=None,  # Avoid holding duplicate raw PDF bytes during extraction
+                file_bytes=content,
                 mime_type=file_val["file_type"],
             )
         except Exception as ext_exc:
@@ -84,7 +86,7 @@ class DocumentService:
             progress_cb("validating", 75, "Running deterministic financial calculations...")
 
         validation_result = self.validator.validate(
-            document_type=document_type,
+            document_type=effective_doc_type,
             extracted_data=extracted_data,
         )
 
@@ -95,7 +97,8 @@ class DocumentService:
             "ocr_used": ocr_used,
             "processed_at": datetime.now(timezone.utc).isoformat(),
             "processing_time_ms": max(elapsed_ms, 12),
-            "extractor": "intelligent_financial_hybrid_engine",
+            "extractor": extracted_data.get("extractor_source", "intelligent_financial_hybrid_engine"),
+            "detected_document_type": effective_doc_type,
         }
 
         compact_pages = [
@@ -112,7 +115,7 @@ class DocumentService:
 
         record = self.repo.save_or_update(
             document_name=safe_name,
-            document_type=document_type,
+            document_type=effective_doc_type,
             file_type=file_val["file_type"],
             file_size=file_size,
             page_count=file_val["page_count"],
@@ -138,13 +141,13 @@ class DocumentService:
             gc.collect()
 
         logger.info(
-            f"Processed document '{safe_name}' (ID: {record.id}, Time: {elapsed_ms}ms, Chunks: {rag_chunks_indexed})"
+            f"Processed document '{safe_name}' (ID: {record.id}, Type: {effective_doc_type}, Time: {elapsed_ms}ms, Chunks: {rag_chunks_indexed})"
         )
 
         return {
             "document_id": record.id,
             "document_name": safe_name,
-            "document_type": document_type,
+            "document_type": effective_doc_type,
             "processing_status": processing_status,
             "overall_confidence": overall_confidence,
             "file_validation": file_val,

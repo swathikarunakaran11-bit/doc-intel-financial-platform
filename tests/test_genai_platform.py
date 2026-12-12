@@ -79,10 +79,12 @@ def api_client(test_db):
 class MockLLMProvider(BaseLLMProvider):
     """Deterministic in-memory LLM provider for offline automated tests."""
 
-    def __init__(self, content: str, fail_with: Exception = None):
+    def __init__(self, content: str = "", fail_with: Exception = None, responses: list = None):
         self._mock_content = content
+        self._responses = list(responses) if responses else None
         self._fail_with = fail_with
         self.calls = 0
+        self.images_seen = []
         super().__init__(
             LLMConfig(
                 provider="mock-cloud",
@@ -92,12 +94,14 @@ class MockLLMProvider(BaseLLMProvider):
             )
         )
 
-    def _send_request(self, system_prompt: str, user_prompt: str, json_mode: bool = False, max_tokens: int = 1200) -> LLMResponse:
+    def _send_request(self, system_prompt: str, user_prompt: str, json_mode: bool = False, max_tokens: int = 1200, images=None) -> LLMResponse:
         self.calls += 1
+        self.images_seen.append(images)
         if self._fail_with is not None:
             raise self._fail_with
+        out = self._responses.pop(0) if self._responses else self._mock_content
         return LLMResponse(
-            content=self._mock_content,
+            content=out,
             provider="mock-cloud",
             model="mock-model-v1",
             usage={"total_tokens": 42},
@@ -722,3 +726,95 @@ def test_gemini_primary_structured_extraction_and_guardrails():
     with patch("backend.app.services.extraction_service.get_llm_provider", return_value=dec_llm):
         dec_ext, _ = ExtractionService.extract_document_data("invoice", pages_data)
     assert dec_ext["tax_amount"]["value"] is None
+
+
+def test_universal_3_tier_router_vision_retry_and_auto_detection():
+    from backend.app.services.extraction_service import ExtractionService
+    from backend.app.services.financial_validation_service import FinancialValidationService
+
+    # 1. WEBP upload validation + compressed JPEG preparation (< 350 KB)
+    img = Image.new("RGB", (1600, 1100), "white")
+    ImageDraw.Draw(img).text((20, 20), "Shankar Enterprises\nTax Invoice SCI/25-26/3331", fill="black")
+    webp_buf = io.BytesIO()
+    img.save(webp_buf, format="WEBP")
+    webp_bytes = webp_buf.getvalue()
+    val_webp = DocumentValidationService.validate_file("gst_bill.webp", webp_bytes, "image/webp")
+    assert val_webp["file_type"] == "image/webp"
+    assert val_webp["status"] == "PASS"
+
+    jpeg_compressed = OCRService.prepare_vision_jpeg(webp_bytes, "image/webp")
+    assert jpeg_compressed is not None and len(jpeg_compressed) < 350 * 1024
+
+    # 2. Universal Auto-Detection overrides default 'invoice' on clear statement inputs
+    bs_pages = [{"page_number": 1, "text": "HDFC Bank Limited\nConsolidated Balance Sheet\nCapital and Liabilities\nTotal Assets\n4,392,417.42", "lines": []}]
+    assert ExtractionService.detect_document_type(bs_pages, "invoice") == "balance_sheet"
+    cf_pages = [{"page_number": 1, "text": "Consolidated Cash Flow Statement\nOperating Activities 500\nInvesting Activities -100", "lines": []}]
+    assert ExtractionService.detect_document_type(cf_pages, "auto") == "cash_flow_statement"
+
+    # 3. Smart Vision Trigger + Self-Healing targeted Vision Retry + placeholder null sanitization
+    # Pass 1 receives high-char text without image, returns math discrepancy; Pass 2 retries with compressed JPEG!
+    indian_gst_text = (
+        "SHANKAR ENTERPRISES\nGSTIN: 29ABCDE1234F1Z5\nTax Invoice\n"
+        "Invoice No: SCI/25-26/3331\nDate: 12-03-2026\n"
+        "Taxable Value: 1000.00\nCGST 9%: 90.00\nSGST 9%: 90.00\nRound Off: -0.40\nGrand Total: 1179.60\n"
+        + ("Item line detail padding\n" * 6)
+    )
+    pages_data = [{
+        "page_number": 1,
+        "text": indian_gst_text,
+        "lines": indian_gst_text.splitlines(),
+        "ocr_applied": True,
+        "ocr_confidence": 0.91,
+    }]
+    pass1_bad = json.dumps({
+        "vendor_name": "Shankar Enterprises",
+        "invoice_number": "SCI/25-26/3331",
+        "invoice_date": "12-03-2026",
+        "customer_name": "MISSING",
+        "currency": "USD",
+        "subtotal": 1000.0,
+        "tax_amount": 90.0,   # missed SGST -> 1090 != 1179.60 triggers Vision retry!
+        "discount": 0.0,
+        "round_off": -0.40,
+        "total_amount": 1179.60,
+        "is_tax_inclusive": False,
+        "line_items": [],
+        "citations": {"vendor_name": "SHANKAR ENTERPRISES"},
+    })
+    pass2_healed = json.dumps({
+        "vendor_name": "Shankar Enterprises",
+        "invoice_number": "SCI/25-26/3331",
+        "invoice_date": "12-03-2026",
+        "customer_name": "N/A",
+        "currency": "INR",
+        "subtotal": 1000.0,
+        "tax_amount": 180.0,  # CGST 90 + SGST 90
+        "discount": 0.0,
+        "round_off": -0.40,
+        "total_amount": 1179.60,
+        "is_tax_inclusive": False,
+        "line_items": [],
+        "citations": {"vendor_name": "SHANKAR ENTERPRISES", "invoice_number": "Invoice No: SCI/25-26/3331"},
+    })
+    mock_retry_llm = MockLLMProvider(responses=[pass1_bad, pass2_healed])
+    with patch("backend.app.services.extraction_service.get_llm_provider", return_value=mock_retry_llm):
+        ext, _ = ExtractionService.extract_document_data("auto", pages_data, file_bytes=webp_bytes, mime_type="image/webp")
+
+    assert mock_retry_llm.calls == 2
+    assert mock_retry_llm.images_seen[0] is None
+    assert mock_retry_llm.images_seen[1] is not None
+    assert ext["currency"]["value"] == "INR"
+    assert ext["invoice_number"]["value"] == "SCI/25-26/3331"
+    assert ext["customer_name"]["value"] is None  # 'MISSING' / 'N/A' sanitized to actual null
+    assert ext["tax_amount"]["value"] == 180.0
+    assert ext["round_off"]["value"] == -0.40
+    assert FinancialValidationService().validate("invoice", ext)["overall_status"] == "PASS"
+
+    # 4. Sparse/skewed OCR (< 180 chars or conf < 0.78) triggers Tier-2 Vision on Pass 1 directly
+    sparse_pages = [{"page_number": 1, "text": "Blur scan...", "lines": ["Blur scan..."], "ocr_applied": True, "ocr_confidence": 0.62}]
+    mock_vision_first = MockLLMProvider(responses=[pass2_healed])
+    with patch("backend.app.services.extraction_service.get_llm_provider", return_value=mock_vision_first):
+        ext2, _ = ExtractionService.extract_document_data("invoice", sparse_pages, file_bytes=webp_bytes, mime_type="image/webp")
+    assert mock_vision_first.calls == 1
+    assert mock_vision_first.images_seen[0] is not None
+    assert ext2["currency"]["value"] == "INR"
