@@ -72,68 +72,122 @@ class ExtractionService:
                 curr_evidence = {"source_text": line, "page_number": page}
                 break
 
-        # 2. Invoice Number
+        # 2. Invoice Number (explicit labels first, excluding phone numbers & boilerplate)
         inv_num_val, inv_num_ev, inv_num_conf = ExtractionService._search_field(
             lines_with_page,
             patterns=[
-                r"\bInvoice\s*#\s*[:\-]?\s*([A-Za-z0-9\-_]+)",
-                r"\bInvoice\s*no\.?\s*[:\-]?\s*([A-Za-z0-9\-_]+)",
-                r"\bInvoice\s*(?:Number|No)\s*[:\-]?\s*([A-Za-z0-9\-_]+)",
-                r"\bINV\s*[:\-#]?\s*([A-Za-z0-9\-_]+)",
-                r"\bBill\s*(?:Number|No\.?|#)\s*[:\-]?\s*([A-Za-z0-9\-_]+)",
-                r"\bReceipt\s*(?:Number|No\.?|#)?\s*[:\-]?\s*([A-Za-z0-9\-_]+)",
-                r"#\s*([A-Za-z0-9\-_]{4,})"
-            ]
+                r"\bInv[o0]ice\s*(?:No\.?|Number|#)\s*[:\-]?\s*([A-Za-z0-9\-_/]+)",
+                r"\bInv[o0]ice\s*No\s*([A-Za-z0-9\-_/]{4,})",
+                r"\bInv\.?\s*No\.?\s*[:\-]?\s*([A-Za-z0-9\-_/]+)",
+                r"\bINV\s*(?!No\b)[:\-#]\s*([A-Za-z0-9\-_/]+)",
+                r"\bReceipt\s*(?:No\.?|Number|#)\s*[:\-]?\s*([A-Za-z0-9\-_/]+)",
+                r"\bBill\s*(?:No\.?|Number|#)\s*[:\-]?\s*([A-Za-z0-9\-_/]+)",
+                r"\bDoc\.?\s*No\.?\s*[:\-]?\s*([A-Za-z0-9\-_/]+)",
+                r"\b(?:TRN|CB#|MB)\s*[:\-]?\s*([A-Za-z0-9\-_/]+)",
+                r"#\s*([A-Za-z0-9\-_/]{4,})",
+            ],
+            label_patterns=[
+                r"^\s*(?:Inv[o0]ice\s*(?:No\.?|Number|#)|Inv\.?\s*No\.?|Receipt\s*(?:No\.?|Number|#)|Bill\s*(?:No\.?|Number|#)|Doc\.?\s*No\.?)\s*[:\-]?\s*$"
+            ],
+            next_line_value_pattern=r"^[:\-#\s]*([A-Za-z0-9\-_/]{2,})",
+            validator=ExtractionService._is_valid_invoice_number,
         )
         if not inv_num_val:
-            for line, page in lines_with_page[:20]:
-                m_num = re.search(r"\b([A-Z0-9]{2,}[:\-]?[A-Z0-9]{4,}|\d{5,})\b", line)
-                if m_num and not any(k in line.lower() for k in ["tax", "gst", "tel", "fax", "date", "cashier", "receipt", "invoice", "price", "desc", "qty", "item"]):
-                    inv_num_val = m_num.group(1)
-                    inv_num_ev = {"source_text": line, "page_number": page}
-                    inv_num_conf = 0.90
-                    break
+            for line, page in lines_with_page[:25]:
+                if ExtractionService._is_phone_or_noise_line(line):
+                    continue
+                if any(k in line.lower() for k in ["tax", "gst", "sst", "reg", "company", "brno", "br no", "date", "cashier", "receipt", "invoice", "price", "desc", "qty", "item", "pump", "time", "jalan", "jln", "taman", "selangor", "klang", "penang", "johor", "cheras", "lumpur", "lot", "seksyen"]):
+                    continue
+                m_num = re.search(r"\b([A-Z0-9\-_/]{4,})\b", line)
+                if m_num:
+                    cand = m_num.group(1)
+                    if ExtractionService._is_valid_invoice_number(cand, line):
+                        inv_num_val = cand
+                        inv_num_ev = {"source_text": line, "page_number": page}
+                        inv_num_conf = 0.90
+                        break
 
-        # 3. Invoice Date
+        # 3. Invoice Date (explicit 'Date :' / 'Invoice Date :' first, safe against glued timestamps)
+        date_labeled = (
+            r"(?:"
+            r"(?:19|20)\d{2}[-/]\d{1,2}[-/]\d{1,2}"
+            r"|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(?:19|20)\d{2}"
+            r"|\d{1,2}[-/](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[-/](?:(?:19|20)\d{2}|\d{2})"
+            r"|\d{1,2}-\d{1,2}-(?:(?:19|20)\d{2}|\d{2}(?=\D|$))"
+            r"|\d{1,2}/\d{1,2}/(?:(?:19|20)\d{2}|\d{2}(?=\D|$))"
+            r"|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+(?:19|20)\d{2}"
+            r")"
+        )
+        date_strict = (
+            r"(?:"
+            r"(?:19|20)\d{2}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12]\d|3[01])"
+            r"|(?:19|20)\d{2}/(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12]\d|3[01])"
+            r"|(?:0?[1-9]|[12]\d|3[01])\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(?:19|20)\d{2}"
+            r"|(?:0?[1-9]|[12]\d|3[01])[-/](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[-/](?:(?:19|20)\d{2}|\d{2})"
+            r"|(?:0?[1-9]|[12]\d|3[01])-(?:0?[1-9]|1[0-2])-(?:(?:19|20)\d{2}|\d{2}(?=\D|$))"
+            r"|(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2])/(?:(?:19|20)\d{2}|\d{2}(?=\D|$))"
+            r"|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(?:0?[1-9]|[12]\d|3[01]),?\s+(?:19|20)\d{2}"
+            r")"
+        )
         inv_date_val, inv_date_ev, inv_date_conf = ExtractionService._search_field(
             lines_with_page,
             patterns=[
-                r"(?:Invoice\s*Date\s*[:\-]?\s*)(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}-[A-Za-z]{3}-\d{2,4}|\w+\s+\d{1,2},?\s+\d{4})",
-                r"(?:Date\s*[:\-]?\s*)(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}-[A-Za-z]{3}-\d{2,4}|\w+\s+\d{1,2},?\s+\d{4})"
+                rf"\b(?:Invoice\s*Date|Receipt\s*Date|Date\s*of\s*issue|Dated|Date)\s*[:\-]\s*({date_labeled})",
+                rf"\b(?:Invoice\s*Date|Receipt\s*Date|Date\s*of\s*issue)\s*[:\-]?\s*({date_labeled})",
             ],
             label_patterns=[
-                r"(?:Invoice\s*Date|Date\s*of\s*issue|Date|Receipt\s*Date|Dated)"
-            ]
+                r"^\s*(?:Invoice\s*Date|Receipt\s*Date|Date\s*of\s*issue|Date|Dated)\s*[:\-]?\s*$"
+            ],
+            next_line_value_pattern=rf"^[:\-\s]*({date_labeled})",
         )
         if not inv_date_val:
             for line, page in lines_with_page[:50]:
-                m_date = re.search(r"\b(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}-[A-Za-z]{3}-\d{2,4})\b", line)
+                if ExtractionService._is_phone_or_noise_line(line):
+                    continue
+                m_date = re.search(rf"\b({date_strict})", line, re.IGNORECASE)
                 if m_date:
-                    inv_date_val = m_date.group(1)
+                    inv_date_val = m_date.group(1).strip()
                     inv_date_ev = {"source_text": line, "page_number": page}
                     inv_date_conf = 0.94
                     break
 
-        # 4. Vendor Name
+        # 4. Vendor Name (exclude 'Thank You', phone numbers, boilerplate, pure digits)
         vendor_val, vendor_ev, vendor_conf = ExtractionService._search_party(
             lines_with_page,
             prefixes=["vendor", "from", "seller", "billed by", "supplier"]
         )
+        if vendor_val and ExtractionService._is_phone_or_noise_line(vendor_val):
+            vendor_val, vendor_ev, vendor_conf = None, None, 0.0
         if not vendor_val:
-            for line, page in lines_with_page:
-                m_v = re.search(r"(?:for\s+)([A-Za-z0-9\s]+(?:Enterprises|Pvt|Ltd|Inc|LLC|Corporation|Stores|Shop|Agency|Trading)[\w\s\-]*)", line, re.IGNORECASE)
+            for line, page in lines_with_page[:15]:
+                if ExtractionService._is_phone_or_noise_line(line):
+                    continue
+                m_v = re.search(
+                    r"(?:^|\bfor\s+)([A-Za-z0-9&\.\-\s/']+(?:Sdn\.?\s*Bhd\.?|Berhad|Enterprises|Pvt\.?\s*Ltd\.?|Pte\.?\s*Ltd\.?|Ltd\.?|Inc\.?|LLC|LLP|Corporation|Stores|Shop|Agency|Trading|Market|Mart|Cafe|Restoran|Restaurant|Company|Service\s*Station))",
+                    line,
+                    re.IGNORECASE,
+                )
                 if m_v:
-                    vendor_val = m_v.group(1).strip()
-                    vendor_ev = {"source_text": line, "page_number": page}
-                    vendor_conf = 0.92
-                    break
+                    cand = m_v.group(1).strip()
+                    if not ExtractionService._is_phone_or_noise_line(cand):
+                        vendor_val = cand
+                        vendor_ev = {"source_text": line, "page_number": page}
+                        vendor_conf = 0.93
+                        break
         if not vendor_val and lines_with_page:
-            # Often first non-generic header line is the vendor
-            candidate_line, c_page = lines_with_page[0]
-            if len(candidate_line) > 3 and not any(k in candidate_line.lower() for k in ["invoice", "tax invoice", "receipt", "bill"]):
-                vendor_val = candidate_line
-                vendor_ev = {"source_text": candidate_line, "page_number": c_page}
+            # Pick first valid business header line (skip 'Thank You', phone numbers, dates, tax IDs, generic titles)
+            for candidate_line, c_page in lines_with_page[:10]:
+                clean_cand = candidate_line.strip()
+                if len(clean_cand) <= 3 or not re.search(r"[A-Za-z]{2,}", clean_cand):
+                    continue
+                if ExtractionService._is_phone_or_noise_line(clean_cand):
+                    continue
+                if any(k in clean_cand.lower() for k in ["tax invoice", "cash receipt", "cash bill", "invoice", "receipt", "bill", "gst reg", "gst id", "gst no", "company no", "reg. no", "reg no", "brno"]):
+                    continue
+                vendor_val = clean_cand
+                vendor_ev = {"source_text": clean_cand, "page_number": c_page}
                 vendor_conf = 0.90
+                break
 
         # 5. Customer Name (excluding vendor name to avoid identical party)
         cust_val, cust_ev, cust_conf = ExtractionService._search_party(
@@ -152,11 +206,19 @@ class ExtractionService:
 
         # 6. Financial summary amounts
         subtotal_val, subtotal_ev, subtotal_conf = ExtractionService._search_amount(
-            lines_with_page, ["net worth", "subtotal", "sub total", "sub-total", "taxable amount", "net amount"]
+            lines_with_page, ["net worth", "subtotal", "sub total", "sub-total", "taxable amount", "net amount", "total (excluding gst)", "total excluding gst"]
         )
+        # Prefer GST/Tax Summary rightmost Tax(RM) column when present, or explicit tax labels
         tax_val, tax_ev, tax_conf = ExtractionService._search_amount(
-            lines_with_page, ["sales tax", "vat", "tax amount", "tax", "gst", "cgst", "sgst", "igst", "taxamount"]
+            lines_with_page, ["sales tax", "gstpayable", "gst payable", "relief gst", "vat", "tax amount", "cgst", "sgst", "igst", "taxamount"]
         )
+        summary_tax_val, summary_tax_ev, summary_tax_conf = ExtractionService._extract_tax_from_summary_table(lines_with_page)
+        if summary_tax_val is not None:
+            tax_val, tax_ev, tax_conf = summary_tax_val, summary_tax_ev, summary_tax_conf
+        if tax_val is None:
+            tax_val, tax_ev, tax_conf = ExtractionService._search_amount(
+                lines_with_page, ["tax", "gst"]
+            )
         discount_val, discount_ev, discount_conf = ExtractionService._search_amount(
             lines_with_page, ["discount", "discount applied", "less discount"]
         )
@@ -169,7 +231,7 @@ class ExtractionService:
         )
 
         total_val, total_ev, total_conf = ExtractionService._search_amount(
-            lines_with_page, ["total due", "gross worth", "total amt", "total amount", "grand total", "invoice total", "amount due", "balance due", "total"]
+            lines_with_page, ["total due", "gross worth", "total amt", "total amount", "grand total", "invoice total", "total incl. gst", "total inclusive of gst", "total inclusive gst", "total includes gst", "amount due", "balance due", "total"]
         )
 
         cash_paid_val, cash_paid_ev, cash_paid_conf = ExtractionService._search_amount(
@@ -710,27 +772,131 @@ class ExtractionService:
     # HELPER PARSERS & REGEX
     # =========================================================================
     @staticmethod
-    def _search_field(lines_with_page: List[Tuple[str, int]], patterns: List[str], label_patterns: List[str] = None) -> Tuple[Optional[str], Optional[Dict], float]:
-        for idx, (line, page) in enumerate(lines_with_page):
-            for pat in patterns:
+    def _is_phone_or_noise_line(text: str) -> bool:
+        """Detects thank-you footers, phone numbers, registration lines, and generic boilerplate."""
+        if not text:
+            return True
+        low = text.lower().strip()
+        noise_phrases = [
+            "thank you", "thank yoh", "thanks", "please come again", "come again", "come agin",
+            "goods sold", "not returnable", "non refundable", "for feedback", "complaint",
+            "please call", "hotline", "customer service", "welcome", "keep the invoice",
+            "applicable returns", "points expiry", "voucher", "missed point", "served by",
+            "reieh voucher", "reieeh voucher",
+        ]
+        if any(p in low for p in noise_phrases):
+            return True
+        if any(re.search(rf"(?:^|\b){p}\b", low) for p in ["tel", "phone", "mobile", "fax", "hp", "email", "www", "http"]):
+            return True
+        # Match standalone or prefixed phone numbers like '011-3194 0284', '03-41318972', '03-7845 8155', '+60123456789'
+        compact = re.sub(r"[\s\(\)]", "", low)
+        if re.match(r"^(?:tel|ph|fax|hp|call)?[:\-]?\+?0?\d{1,3}[\-\s]?\d{6,10}$", re.sub(r"[\s\(\)\.\:]", "", low)):
+            return True
+        if re.match(r"^(?:\+?\d{1,4}[\-\s]?)?0\d{1,3}[\-\s]\d{3,4}(?:[\-\s]?\d{3,4})?$", low):
+            return True
+        if "@" in low or compact.startswith("http"):
+            return True
+        return False
+
+    @staticmethod
+    def _is_valid_invoice_number(val: str, source_line: str = "") -> bool:
+        """Validates an invoice/receipt identifier and rejects phone numbers, 'Thank You', or plain words."""
+        if not val:
+            return False
+        clean = val.strip().strip(":-#.,")
+        if len(clean) < 2:
+            return False
+        low = clean.lower()
+        line_low = (source_line or "").lower()
+        if any(bad in low for bad in ["thank", "oice", "details", "date", "number", "total", "market", "company", "advanco", "cash", "change", "tel", "phone", "fax", "gst", "tax"]):
+            return False
+        if low in {"no", "no.", "id", "na", "n/a", "rm", "usd", "myr", "sr", "zrl"}:
+            return False
+        if any(bad in line_low for bad in ["thank you", "please call", "feedback", "complaint", "tel:", "tel ", "phone", "fax", "hp:", "mobile", "gst reg", "gst id", "gst no", "company reg", "company no", "brno"]):
+            return False
+        if "@" in clean or low.endswith((".com", ".ca", ".net", ".org", ".my")):
+            return False
+        # Must contain at least one digit so plain words never become invoice numbers
+        if not re.search(r"\d", clean):
+            return False
+        # Reject Malaysian/standard phone number formats & postal-city tokens (e.g. 011-3194, 03-7845, 41150KLANG)
+        if re.match(r"^(?:\+?6?0\d{1,2}[\-\s]?\d{4,8}|0\d{1,3}-\d{4,8})$", clean):
+            return False
+        if re.match(r"^\d{5}[A-Za-z]+$", clean):
+            return False
+        # Reject decimal currency figures and date strings mistaken for IDs
+        if re.match(r"^\d+\.\d{2}$", clean):
+            return False
+        if re.match(r"^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$", clean):
+            return False
+        return True
+
+    @staticmethod
+    def _search_field(
+        lines_with_page: List[Tuple[str, int]],
+        patterns: List[str],
+        label_patterns: List[str] = None,
+        next_line_value_pattern: Optional[str] = None,
+        validator: Optional[Any] = None,
+    ) -> Tuple[Optional[str], Optional[Dict], float]:
+        def _accept(candidate: str, src_line: str) -> bool:
+            cand = candidate.strip()
+            if not cand or "@" in cand or cand.endswith((".com", ".ca", ".net", ".org")):
+                return False
+            if cand.lower() in ["oice", "details", "date", "number", "no", "no."]:
+                return False
+            if validator is not None and not validator(cand, src_line):
+                return False
+            return True
+
+        def _match_next_line():
+            if not label_patterns:
+                return None
+            for idx, (line, _) in enumerate(lines_with_page):
+                for l_pat in label_patterns:
+                    if re.search(l_pat, line, re.IGNORECASE) and idx + 1 < len(lines_with_page):
+                        next_line, next_page = lines_with_page[idx + 1]
+                        if next_line_value_pattern:
+                            m_next = re.search(next_line_value_pattern, next_line, re.IGNORECASE)
+                            if m_next:
+                                val = (m_next.group(1) if m_next.groups() else m_next.group(0)).strip()
+                                if _accept(val, f"{line} {next_line}"):
+                                    return val, {"source_text": f"{line} {next_line}", "page_number": next_page}, 0.97
+                        for pat in patterns:
+                            m2 = re.search(pat, next_line, re.IGNORECASE)
+                            if m2:
+                                val = (m2.group(1) if m2.groups() else m2.group(0)).strip()
+                                if _accept(val, f"{line} {next_line}"):
+                                    return val, {"source_text": f"{line} {next_line}", "page_number": next_page}, 0.96
+                        if not patterns and len(next_line.strip()) > 1:
+                            clean_next = next_line.strip().lstrip(":- ").strip()
+                            if _accept(clean_next, f"{line} {next_line}"):
+                                return clean_next, {"source_text": f"{line} {next_line}", "page_number": next_page}, 0.95
+            return None
+
+        primary_pats = [p for p in patterns if not p.startswith("#")]
+        fallback_pats = [p for p in patterns if p.startswith("#")]
+
+        for pat in primary_pats:
+            for line, page in lines_with_page:
                 m = re.search(pat, line, re.IGNORECASE)
                 if m:
-                    val = m.group(1).strip() if m.groups() else m.group(0).strip()
-                    if val and "@" not in val and not val.endswith((".com", ".ca", ".net", ".org")) and val.lower() not in ["oice", "details", "date", "number"]:
+                    val = (m.group(1) if m.groups() else m.group(0)).strip()
+                    if _accept(val, line):
                         return val, {"source_text": line, "page_number": page}, 0.98
-            if label_patterns:
-                for l_pat in label_patterns:
-                    if re.search(l_pat, line, re.IGNORECASE):
-                        if idx + 1 < len(lines_with_page):
-                            next_line, next_page = lines_with_page[idx + 1]
-                            for pat in patterns:
-                                m2 = re.search(pat, next_line, re.IGNORECASE)
-                                if m2:
-                                    val = m2.group(1).strip() if m2.groups() else m2.group(0).strip()
-                                    if val and "@" not in val and not val.endswith((".com", ".ca", ".net", ".org")) and val.lower() not in ["oice", "details", "date", "number"]:
-                                        return val, {"source_text": f"{line} {next_line}", "page_number": next_page}, 0.96
-                            if not patterns and len(next_line.strip()) > 1:
-                                return next_line.strip(), {"source_text": f"{line} {next_line}", "page_number": next_page}, 0.95
+
+        next_match = _match_next_line()
+        if next_match:
+            return next_match
+
+        for pat in fallback_pats:
+            for line, page in lines_with_page:
+                m = re.search(pat, line, re.IGNORECASE)
+                if m:
+                    val = (m.group(1) if m.groups() else m.group(0)).strip()
+                    if _accept(val, line):
+                        return val, {"source_text": line, "page_number": page}, 0.96
+
         return None, None, 0.0
 
     @staticmethod
@@ -743,7 +909,7 @@ class ExtractionService:
                 m = re.search(pattern, line_low)
                 if m:
                     val = line[m.start(1):].strip() if m.groups() else ""
-                    if val and not any(k in val.lower() for k in ["seller", "client", "customer", "vendor", "date", "invoice", "tax id", "items"]):
+                    if val and not ExtractionService._is_phone_or_noise_line(val) and not any(k in val.lower() for k in ["seller", "client", "customer", "vendor", "date", "invoice", "tax id", "items"]):
                         if not exclude or val.lower() != exclude.lower():
                             return val, {"source_text": line, "page_number": page}, 0.97
                     
@@ -752,6 +918,8 @@ class ExtractionService:
                     for next_idx in range(idx + 1, min(idx + 7, len(lines_with_page))):
                         cand_line, cand_page = lines_with_page[next_idx]
                         cand_low = cand_line.lower().strip()
+                        if ExtractionService._is_phone_or_noise_line(cand_line):
+                            continue
                         if any(cand_low.startswith(k) for k in ["seller", "client", "customer", "vendor", "date", "invoice", "tax id", "tax ld", "iban", "items", "no."]):
                             continue
                         if len(cand_line.strip()) > 2:
@@ -764,12 +932,105 @@ class ExtractionService:
         return None, None, 0.0
 
     @staticmethod
+    def _extract_tax_from_summary_table(lines_with_page: List[Tuple[str, int]]) -> Tuple[Optional[float], Optional[Dict], float]:
+        """
+        Parses GST/Tax summary tables (e.g. 'GST Summary / Amount(RM) Tax(RM) / 16.42 / S @6.0% / 0.99V')
+        and selects the rightmost Tax(RM) column rather than the pre-tax Amount(RM) column.
+        """
+        summary_start = None
+        for idx, (line, _) in enumerate(lines_with_page):
+            low = re.sub(r"[^a-z0-9\(\)\s]", " ", line.lower())
+            if re.search(r"(?:gst|gsi|tax)\s*su[mn]{1,2}ary", low):
+                summary_start = idx
+                break
+            if ("amount(rm)" in line.lower() or "anount(rm)" in line.lower()) and "tax(rm)" in line.lower():
+                summary_start = max(0, idx - 1)
+                break
+            if ("amount(rm)" in line.lower() or "anount(rm)" in line.lower()) and idx + 1 < len(lines_with_page) and "tax(rm)" in lines_with_page[idx + 1][0].lower():
+                summary_start = max(0, idx - 1)
+                break
+
+        if summary_start is None:
+            return None, None, 0.0
+
+        window = lines_with_page[summary_start:min(summary_start + 14, len(lines_with_page))]
+        header_text = " ".join(l.lower() for l, _ in window[:5])
+        # Determine column layout: in 'Amount(RM) Tax(RM)', Tax is the rightmost column (index 1 of each pair).
+        tax_is_first = False
+        if "net amt" in header_text and header_text.find("gst") < header_text.find("net amt"):
+            tax_is_first = True
+
+        row_taxes: List[Tuple[float, str, int]] = []
+        pending_pair: List[Tuple[float, str, int]] = []
+
+        for line, page in window[1:]:
+            low = line.lower().strip()
+            if any(stop in low for stop in ["ref no", "thank", "goods sold", "points", "keep the invoice", "for feedback"]):
+                break
+            if any(hdr in low for hdr in ["amount", "anount", "net amt", "tax(rm)", "tax (myr)", "(myr)", "gst code"]):
+                continue
+            # Skip standalone tax rate lines like 'S @6.0%', 'Z @0.0%', '$= 6.', '( 6%)', '6%'
+            if re.search(r"(@\s*\d|\$=|%\s*$)", low) and not re.search(r"\d+\.\d{2}[a-z]*\s*$", low):
+                continue
+
+            # Extract currency-shaped decimal numbers first (e.g., 16.42, 0.99 from '0.99V', 1.72 from '1.72/')
+            dec_matches = re.findall(r"(\d[\d,]*\.\d{2})", line)
+            nums = [float(m.replace(",", "")) for m in dec_matches] if dec_matches else []
+            if not nums:
+                continue
+
+            if len(nums) >= 2:
+                if pending_pair:
+                    chosen = pending_pair[0] if tax_is_first else pending_pair[-1]
+                    row_taxes.append(chosen)
+                    pending_pair = []
+                val = nums[0] if tax_is_first else nums[-1]
+                row_taxes.append((val, line, page))
+            else:
+                pending_pair.append((nums[-1], line, page))
+                pair_size = 3 if ("net amt" in header_text and "total" in header_text) else 2
+                if len(pending_pair) == pair_size:
+                    chosen = pending_pair[0] if tax_is_first else pending_pair[-1]
+                    row_taxes.append(chosen)
+                    pending_pair = []
+
+        if pending_pair and not row_taxes:
+            # Single summary value or incomplete trailing group: pick rightmost if >=2 numbers collected
+            chosen = pending_pair[0] if (tax_is_first or len(pending_pair) == 1) else pending_pair[-1]
+            row_taxes.append(chosen)
+
+        if not row_taxes:
+            return None, None, 0.0
+
+        # If header had a trailing "Total" row mirroring row 1, don't double count
+        if len(row_taxes) == 2 and any("total" in t_line.lower() for t_line, _ in window) and abs(row_taxes[0][0] - row_taxes[1][0]) < 1e-6:
+            total_tax = round(row_taxes[0][0], 2)
+            ev_line, ev_page = row_taxes[0][1], row_taxes[0][2]
+        else:
+            total_tax = round(sum(v for v, _, _ in row_taxes), 2)
+            primary = next((r for r in row_taxes if r[0] > 0), row_taxes[0])
+            ev_line, ev_page = primary[1], primary[2]
+
+        return total_tax, {"source_text": f"GST Summary Tax(RM): {ev_line}", "page_number": ev_page}, 0.98
+
+    @staticmethod
     def _search_amount(lines_with_page: List[Tuple[str, int]], labels: List[str]) -> Tuple[Optional[float], Optional[Dict], float]:
         for label in labels:
             pattern = rf"\b{re.escape(label)}\b"
             for idx, (line, page) in enumerate(lines_with_page):
                 line_low = line.lower().strip()
-                if "tax id" in line_low or "tax ld" in line_low or "gstno" in line_low:
+                if any(skip in line_low for skip in ["tax id", "tax ld", "gstno", "gst no", "gst id", "gstid", "gst reg", "tax reg", "tax code"]):
+                    continue
+                if label in ("tax", "gst") and (
+                    "tax invoice" in line_low
+                    or "incl. gst" in line_low
+                    or "inclusive" in line_low
+                    or "includes gst" in line_low
+                ):
+                    continue
+                if label == "cash" and any(
+                    k in line_low for k in ["carry", "sdn", "bhd", "ltd", "inc", "cashier", "cash bill", "cash receipt", "cash sale"]
+                ):
                     continue
                 if re.search(pattern, line_low):
                     # If label is generic 'total', avoid table header rows
@@ -794,7 +1055,7 @@ class ExtractionService:
                     for next_idx in range(idx + 1, min(idx + 5, len(lines_with_page))):
                         next_line, next_page = lines_with_page[next_idx]
                         next_low = next_line.lower().strip()
-                        if any(k in next_low for k in ["tax id", "tax ld", "tel", "invoice details", "terms"]):
+                        if any(k in next_low for k in ["tax id", "tax ld", "gst reg", "gst id", "tel", "invoice details", "terms", "trn:", "cb#"]):
                             break
                         if any(re.search(rf"\b{re.escape(k)}\b", next_low) for k in ["subtotal", "total due", "sales tax", "shipping", "grand total"]):
                             break

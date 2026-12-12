@@ -549,3 +549,70 @@ def test_real_invoice_image_background_job(api_client):
     uploaded = Path("storage/uploads/X51005806685.jpg")
     if uploaded.exists():
         uploaded.unlink()
+
+
+def test_receipt_heuristic_excludes_thank_you_phone_and_picks_rightmost_tax_column():
+    from backend.app.services.extraction_service import ExtractionService
+    from backend.app.services.financial_validation_service import FinancialValidationService
+
+    ocr_lines = [
+        "Thank You, Please come again.",
+        "Goods Sold Are Not Returnable.",
+        "For feedback or complaint, please call:",
+        "011-3194 0284",
+        "Segi Cash & Carry Sdn.Bhd",
+        "(317041W)",
+        "GST Reg. No. : 001951645696",
+        "Invoice No",
+        ": 47735",
+        "Date",
+        ":04 Jan 201701:15pm",
+        "Total Incl. GST:RM",
+        "20.05",
+        "Cash:RM",
+        "50.00",
+        "Change:RM",
+        "29.95",
+        "GST Summary",
+        "GST Code",
+        "Anount(RM) Tax(RM)",
+        "16.42",
+        "S @6.0%",
+        "0.99V",
+        "2.64",
+        "Z @0.0%",
+        "0.00",
+    ]
+    pages_data = [{"page_number": 1, "text": "\n".join(ocr_lines), "lines": ocr_lines, "ocr_applied": True}]
+    extracted, _ = ExtractionService.extract_document_data("invoice", pages_data)
+
+    assert extracted["vendor_name"]["value"] == "Segi Cash & Carry Sdn.Bhd"
+    assert extracted["invoice_number"]["value"] == "47735"
+    assert extracted["invoice_date"]["value"] == "04 Jan 2017"
+    assert extracted["tax_amount"]["value"] == 0.99
+    assert extracted["total_amount"]["value"] == 20.05
+    assert extracted["cash_paid"]["value"] == 50.0
+    assert extracted["change_due"]["value"] == 29.95
+
+    val = FinancialValidationService().validate("invoice", extracted)
+    assert val["overall_status"] == "PASS"
+
+    # Also verify inline row layout picks rightmost Tax(RM) column (0.99 instead of 16.42)
+    inline_lines = [
+        "Thank You. Please come again",
+        "Tel: 03-4131 8972",
+        "ABC Trading Sdn Bhd",
+        "Invoice No : INV-2026-099",
+        "Date : 15/03/2026",
+        "TOTAL : 17.41",
+        "GST Summary",
+        "Amount(RM) Tax(RM)",
+        "SR 6% 16.42 0.99",
+    ]
+    inline_pages = [{"page_number": 1, "text": "\n".join(inline_lines), "lines": inline_lines, "ocr_applied": True}]
+    inline_ext, _ = ExtractionService.extract_document_data("invoice", inline_pages)
+
+    assert inline_ext["vendor_name"]["value"] == "ABC Trading Sdn Bhd"
+    assert inline_ext["invoice_number"]["value"] == "INV-2026-099"
+    assert inline_ext["invoice_date"]["value"] == "15/03/2026"
+    assert inline_ext["tax_amount"]["value"] == 0.99
