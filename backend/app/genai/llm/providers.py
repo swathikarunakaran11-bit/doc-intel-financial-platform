@@ -45,10 +45,15 @@ def _handle_http_status(response: httpx.Response, provider: str) -> Dict[str, An
 
 
 class GeminiProvider(BaseLLMProvider):
-    """Google Gemini REST API adapter via httpx with automatic fallback on transient 503 spikes."""
+    """Google Gemini REST API adapter via httpx with automatic fallback on 503/404 model issues."""
 
     DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
-    FALLBACK_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest")
+    FALLBACK_MODELS = (
+        "gemini-3.5-flash-lite",
+        "gemini-flash-lite-latest",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+    )
 
     def _post_gemini(
         self,
@@ -110,16 +115,17 @@ class GeminiProvider(BaseLLMProvider):
             return self._post_gemini(
                 self.config.model, system_prompt, user_prompt, json_mode, max_tokens
             )
-        except LLMUnavailableError as primary_err:
-            # If the primary model returns a transient 503 high-demand error, try alternate flash-lite alias
-            if "HTTP 503" in primary_err.message and self.config.max_retries > 0:
+        except (LLMUnavailableError, LLMInvalidResponseError) as primary_err:
+            # If the primary model returns a transient 503 or retired-model 404, try active fallback models
+            is_retryable_model_err = "HTTP 503" in primary_err.message or "HTTP 404" in primary_err.message
+            if is_retryable_model_err and self.config.max_retries > 0:
                 for alt in self.FALLBACK_MODELS:
                     if alt != self.config.model:
                         try:
                             return self._post_gemini(
                                 alt, system_prompt, user_prompt, json_mode, max_tokens
                             )
-                        except LLMUnavailableError:
+                        except (LLMUnavailableError, LLMInvalidResponseError):
                             continue
             raise primary_err
 

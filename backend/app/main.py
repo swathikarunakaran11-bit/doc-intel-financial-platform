@@ -1,4 +1,5 @@
 import os
+import threading
 from pathlib import Path
 from fastapi import FastAPI, Request, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,6 +16,7 @@ from backend.app.genai.llm.factory import get_llm_status
 from backend.app.genai.retrieval.vector_store import SQLiteHybridVectorStore
 from backend.app.services.document_service import DocumentService
 from backend.app.services.document_validation_service import DocumentValidationError
+from backend.app.services.ocr_service import OCRService
 
 # Initialize & safely migrate Database tables
 ensure_schema_migrations(engine)
@@ -57,6 +59,12 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 app.include_router(genai.router, prefix=settings.API_V1_PREFIX, tags=["GenAI, RAG & ML"])
 app.include_router(agents.router, prefix=settings.API_V1_PREFIX, tags=["Agentic AI (LangGraph)"])
 app.include_router(documents.router, prefix=settings.API_V1_PREFIX, tags=["Documents"])
+
+
+@app.on_event("startup")
+def prewarm_ocr_worker():
+    # Pre-warm RapidOCR singleton on a background thread so /health stays instant
+    threading.Thread(target=OCRService.prewarm, daemon=True, name="ocr-prewarm").start()
 
 
 @app.get("/health", include_in_schema=False)

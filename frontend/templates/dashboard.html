@@ -338,13 +338,14 @@
 
         <div id="uploadProgress" class="upload-progress-container">
           <div style="display: flex; justify-content: space-between; font-size: 0.85rem; font-weight: 600;">
-            <span id="progressStep">Extracting text &amp; validating equations...</span>
-            <span id="progressPercent">Processing</span>
+            <span id="progressStep">Submitting document...</span>
+            <span id="progressPercent">0%</span>
           </div>
           <div class="upload-progress-bar">
             <div id="progressFill" class="upload-progress-fill"></div>
           </div>
         </div>
+        <div id="uploadErrorBox" style="display: none; margin-top: 0.75rem; padding: 0.75rem 1rem; border-radius: 10px; border: 1px solid rgba(239, 68, 68, 0.45); background: rgba(239, 68, 68, 0.12); color: #fca5a5; font-size: 0.85rem;"></div>
       </form>
     </div>
 
@@ -528,6 +529,8 @@
       const uploadProgress = document.getElementById('uploadProgress');
       const progressFill = document.getElementById('progressFill');
       const progressStep = document.getElementById('progressStep');
+      const progressPercent = document.getElementById('progressPercent');
+      const uploadErrorBox = document.getElementById('uploadErrorBox');
       const docTypeSelect = document.getElementById('documentTypeSelect');
       const tableSearch = document.getElementById('tableSearch');
       const filterBtns = document.querySelectorAll('.badge-filter-btn');
@@ -580,6 +583,56 @@
         submitBtn.disabled = false;
       }
 
+      async function pollDocumentJob(jobId, fallbackFileName, maxAttempts = 90) {
+        let transientErrors = 0;
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          await new Promise(resolve => setTimeout(resolve, 2000));
+          let res;
+          let job = {};
+          try {
+            res = await fetch(`/api/v1/documents/jobs/${encodeURIComponent(jobId)}`);
+            try { job = await res.json(); } catch (_) {}
+          } catch (netErr) {
+            transientErrors += 1;
+            if (transientErrors >= 4) {
+              throw new Error(`Lost connection while checking job status: ${netErr.message}`);
+            }
+            progressStep.textContent = `Reconnecting to status endpoint (${transientErrors}/4)...`;
+            continue;
+          }
+
+          if (!res.ok) {
+            if (res.status >= 500 && transientErrors < 3) {
+              transientErrors += 1;
+              continue;
+            }
+            throw new Error((job.error && job.error.message) || `Status check failed (HTTP ${res.status})`);
+          }
+
+          transientErrors = 0;
+          const pct = Math.max(0, Math.min(100, Number(job.progress_percent ?? 15)));
+          progressFill.style.width = `${pct}%`;
+          progressPercent.textContent = `${pct}% (${String(job.status || 'processing').toUpperCase()})`;
+          if (job.step_message) progressStep.textContent = job.step_message;
+
+          if (job.status === 'completed') {
+            const targetName = (job.result && job.result.document_name) || job.document_name || fallbackFileName;
+            const procStatus = (job.result && job.result.processing_status) || 'PASS';
+            progressFill.style.width = '100%';
+            progressPercent.textContent = '100% (COMPLETED)';
+            showToast(`Processed "${targetName}" (${procStatus})`);
+            setTimeout(() => { window.location.href = `/view/${encodeURIComponent(targetName)}`; }, 500);
+            return;
+          }
+
+          if (job.status === 'failed') {
+            const errMsg = (job.error && job.error.message) || job.step_message || 'Background document processing failed.';
+            throw new Error(errMsg);
+          }
+        }
+        throw new Error('Background processing exceeded 180s. Refresh the dashboard in a moment to check if it finished.');
+      }
+
       uploadForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         const file = fileInput.files[0];
@@ -590,12 +643,15 @@
         formData.append('document_type', docTypeSelect.value);
 
         submitBtn.disabled = true;
+        uploadErrorBox.style.display = 'none';
+        uploadErrorBox.textContent = '';
         uploadProgress.style.display = 'block';
-        progressFill.style.width = '40%';
-        progressStep.textContent = 'Running OCR, extraction, math validation & RAG indexing...';
+        progressFill.style.width = '10%';
+        progressPercent.textContent = '10% (UPLOADING)';
+        progressStep.textContent = 'Validating file & queueing background worker...';
 
         const controller = new AbortController();
-        const timeoutHandle = setTimeout(() => controller.abort(), 120000);
+        const timeoutHandle = setTimeout(() => controller.abort(), 30000);
 
         try {
           const res = await fetch('/api/v1/documents/process', {
@@ -607,19 +663,28 @@
           let data = {};
           try { data = await res.json(); } catch (_) {}
           if (!res.ok) {
-            showToast((data.error && data.error.message) || `Processing failed (HTTP ${res.status})`, true);
-            uploadProgress.style.display = 'none';
-            submitBtn.disabled = false;
-            return;
+            throw new Error((data.error && data.error.message) || `Upload failed (HTTP ${res.status})`);
           }
-          progressFill.style.width = '100%';
-          showToast(`Processed "${file.name}" (${data.processing_status})`);
-          setTimeout(() => { window.location.href = `/view/${encodeURIComponent(data.document_name)}`; }, 600);
+
+          if (res.status === 202 || data.job_id) {
+            const pct = Math.max(10, Number(data.progress_percent ?? 10));
+            progressFill.style.width = `${pct}%`;
+            progressPercent.textContent = `${pct}% (QUEUED)`;
+            progressStep.textContent = data.step_message || 'Queued for background OCR & extraction...';
+            await pollDocumentJob(data.job_id, data.document_name || file.name);
+          } else {
+            progressFill.style.width = '100%';
+            progressPercent.textContent = '100% (COMPLETED)';
+            showToast(`Processed "${file.name}" (${data.processing_status})`);
+            setTimeout(() => { window.location.href = `/view/${encodeURIComponent(data.document_name)}`; }, 500);
+          }
         } catch (err) {
           clearTimeout(timeoutHandle);
           const msg = err.name === 'AbortError'
-            ? 'Document processing timed out after 120s. Please retry or upload a smaller/clearer page.'
-            : `Network error: ${err.message}`;
+            ? 'Upload submission timed out after 30s. Please check your connection and retry.'
+            : (err.message || 'Document processing failed.');
+          uploadErrorBox.textContent = `Processing error: ${msg}`;
+          uploadErrorBox.style.display = 'block';
           showToast(msg, true);
           uploadProgress.style.display = 'none';
           submitBtn.disabled = false;

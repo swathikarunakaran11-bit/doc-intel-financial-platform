@@ -104,3 +104,40 @@ class AgentRunRecord(Base):
     final_report_json = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+
+class DocumentJobRecord(Base):
+    __tablename__ = "document_jobs"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    document_id = Column(String(36), index=True, nullable=True)
+    owner_id = Column(String(64), index=True, nullable=False, default="default")
+    document_name = Column(String(255), nullable=False)
+    document_type = Column(String(50), nullable=False)
+    status = Column(String(30), index=True, nullable=False, default="queued")  # queued | ocr | extracting | validating | indexing | completed | failed
+    progress_percent = Column(Integer, nullable=False, default=10)
+    step_message = Column(String(255), nullable=False, default="Queued for processing")
+    error_code = Column(String(64), nullable=True)
+    error_message = Column(Text, nullable=True)
+    result_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self):
+        return {
+            "job_id": self.id,
+            "document_id": self.document_id or "",
+            "document_name": self.document_name,
+            "document_type": self.document_type,
+            "status": self.status,
+            "progress_percent": int(self.progress_percent or 0),
+            "step_message": self.step_message,
+            "error": (
+                {"code": self.error_code or "PROCESSING_ERROR", "message": self.error_message or "Processing failed"}
+                if self.error_code or self.error_message
+                else None
+            ),
+            "result": self.result_json,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }

@@ -75,3 +75,29 @@ class ErrorDetail(BaseModel):
 
 class ErrorResponse(BaseModel):
     error: ErrorDetail
+
+
+class DocumentJobAcceptedResponse(BaseModel):
+    job_id: str
+    document_id: str
+    document_name: str
+    document_type: str
+    status: str  # queued | ocr | extracting | validating | indexing | completed | failed
+    processing_status: str = "PROCESSING"
+    progress_percent: int = 0
+    step_message: str
+    poll_url: str
+
+
+class DocumentJobStatusResponse(BaseModel):
+    job_id: str
+    document_id: str
+    document_name: str
+    document_type: str
+    status: str  # queued | ocr | extracting | validating | indexing | completed | failed
+    progress_percent: int = 0
+    step_message: str
+    error: Optional[ErrorDetail] = None
+    result: Optional[Dict[str, Any]] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None

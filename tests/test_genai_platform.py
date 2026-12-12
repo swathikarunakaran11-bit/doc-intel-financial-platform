@@ -431,20 +431,36 @@ def test_api_endpoints_end_to_end(api_client, test_db):
     assert status_res.status_code == 200
     assert "configured" in status_res.json()
 
-    # Upload real generated invoice image
+    # Upload real generated invoice image (non-blocking 202 + job status polling)
     png_bytes = _create_sample_invoice_png()
     up_res = api_client.post(
         "/api/v1/documents/process",
         files={"file": ("e2e_invoice.png", png_bytes, "image/png")},
         data={"document_type": "invoice"},
     )
-    assert up_res.status_code == 200
-    doc_id = up_res.json()["document_id"]
-    assert up_res.json()["processing_metadata"]["rag_chunks_indexed"] >= 1
+    assert up_res.status_code == 202
+    job_payload = up_res.json()
+    job_id = job_payload["job_id"]
+    doc_id = job_payload["document_id"]
+
+    import time as _time
+    final_job = None
+    for _ in range(120):
+        poll_res = api_client.get(f"/api/v1/documents/jobs/{job_id}")
+        assert poll_res.status_code == 200
+        final_job = poll_res.json()
+        if final_job["status"] in ("completed", "failed"):
+            break
+        _time.sleep(0.25)
+
+    assert final_job is not None and final_job["status"] == "completed", f"Job did not complete: {final_job}"
+    assert final_job["progress_percent"] == 100
+    assert final_job["result"]["processing_metadata"]["rag_chunks_indexed"] >= 1
 
     # Retrieve document
     get_res = api_client.get("/api/v1/documents/e2e_invoice.png")
     assert get_res.status_code == 200
+    assert get_res.json()["processing_status"] == "PASS"
 
     # Summary endpoint with mocked LLM
     summary_mock = MockLLMProvider(json.dumps({
@@ -497,3 +513,39 @@ def test_api_endpoints_end_to_end(api_client, test_db):
     uploaded_test_file = Path("storage/uploads/e2e_invoice.png")
     if uploaded_test_file.exists():
         uploaded_test_file.unlink()
+
+
+def test_real_invoice_image_background_job(api_client):
+    sample_jpg = Path("dataset/Dataset/Invoices/X51005806685.jpg")
+    if not sample_jpg.exists():
+        pytest.skip("Sample dataset image X51005806685.jpg not found locally")
+
+    with sample_jpg.open("rb") as f:
+        up_res = api_client.post(
+            "/api/v1/documents/process",
+            files={"file": ("X51005806685.jpg", f.read(), "image/jpeg")},
+            data={"document_type": "invoice"},
+        )
+    assert up_res.status_code == 202
+    job_id = up_res.json()["job_id"]
+
+    import time as _time
+    final_job = None
+    for _ in range(180):
+        poll_res = api_client.get(f"/api/v1/documents/jobs/{job_id}")
+        assert poll_res.status_code == 200
+        final_job = poll_res.json()
+        if final_job["status"] in ("completed", "failed"):
+            break
+        _time.sleep(0.25)
+
+    assert final_job is not None and final_job["status"] == "completed", f"Real invoice job failed: {final_job}"
+    res_doc = final_job["result"]
+    assert res_doc["processing_status"] == "PASS"
+    assert res_doc["processing_metadata"]["ocr_used"] is True
+    assert res_doc["processing_metadata"]["rag_chunks_indexed"] >= 1
+    assert res_doc["extracted_data"].get("total_amount") is not None
+
+    uploaded = Path("storage/uploads/X51005806685.jpg")
+    if uploaded.exists():
+        uploaded.unlink()
