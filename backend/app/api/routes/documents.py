@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, UploadFile, File, Form, Query, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 from backend.app.core.database import get_db
 from backend.app.core.config import settings
 from backend.app.core.logging import logger
@@ -75,7 +76,8 @@ async def process_document(
     try:
         content = await file.read()
         service = DocumentService(db)
-        result = service.process_document(
+        result = await run_in_threadpool(
+            service.process_document,
             filename=file.filename or "uploaded_document",
             content=content,
             document_type=norm_doc_type,

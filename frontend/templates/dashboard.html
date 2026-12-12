@@ -594,11 +594,20 @@
         progressFill.style.width = '40%';
         progressStep.textContent = 'Running OCR, extraction, math validation & RAG indexing...';
 
+        const controller = new AbortController();
+        const timeoutHandle = setTimeout(() => controller.abort(), 120000);
+
         try {
-          const res = await fetch('/api/v1/documents/process', { method: 'POST', body: formData });
-          const data = await res.json();
+          const res = await fetch('/api/v1/documents/process', {
+            method: 'POST',
+            body: formData,
+            signal: controller.signal
+          });
+          clearTimeout(timeoutHandle);
+          let data = {};
+          try { data = await res.json(); } catch (_) {}
           if (!res.ok) {
-            showToast((data.error && data.error.message) || `HTTP ${res.status}`, true);
+            showToast((data.error && data.error.message) || `Processing failed (HTTP ${res.status})`, true);
             uploadProgress.style.display = 'none';
             submitBtn.disabled = false;
             return;
@@ -607,7 +616,11 @@
           showToast(`Processed "${file.name}" (${data.processing_status})`);
           setTimeout(() => { window.location.href = `/view/${encodeURIComponent(data.document_name)}`; }, 600);
         } catch (err) {
-          showToast(`Network error: ${err.message}`, true);
+          clearTimeout(timeoutHandle);
+          const msg = err.name === 'AbortError'
+            ? 'Document processing timed out after 120s. Please retry or upload a smaller/clearer page.'
+            : `Network error: ${err.message}`;
+          showToast(msg, true);
           uploadProgress.style.display = 'none';
           submitBtn.disabled = false;
         }

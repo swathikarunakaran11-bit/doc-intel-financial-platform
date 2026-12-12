@@ -37,6 +37,14 @@ class OCRService:
         return cls._rapidocr_engine
 
     @staticmethod
+    def _invoke_rapidocr(engine: Any, img_np: Any):
+        """Invoke RapidOCR without text-angle classification when supported for 2x+ CPU speedup."""
+        try:
+            return engine(img_np, use_cls=False)
+        except TypeError:
+            return engine(img_np)
+
+    @staticmethod
     def extract_text_with_pages(
         content: bytes,
         mime_type: str,
@@ -116,17 +124,17 @@ class OCRService:
                 try:
                     page = pdf[idx]
                     page_w, page_h = page.get_size()
-                    # Target ~135 DPI (135/72 = 1.875) while clamping max dimension to 1200px to cap RAM
-                    scale = min(135.0 / 72.0, 1200.0 / max(page_w, page_h, 1.0))
+                    # Target ~135 DPI while clamping max dimension to 960px for fast low-RAM Render OCR
+                    scale = min(135.0 / 72.0, 960.0 / max(page_w, page_h, 1.0))
                     scale = max(0.5, scale)
 
                     bitmap = page.render(scale=scale)
                     pil_img = bitmap.to_pil().convert("L")
-                    if pil_img.width > 1200 or pil_img.height > 1200:
-                        pil_img.thumbnail((1200, 1200))
+                    if pil_img.width > 960 or pil_img.height > 960:
+                        pil_img.thumbnail((960, 960))
 
                     img_np = np.array(pil_img)
-                    ocr_res, _ = engine(img_np)
+                    ocr_res, _ = OCRService._invoke_rapidocr(engine, img_np)
 
                     lines: List[str] = []
                     if ocr_res:
@@ -200,11 +208,11 @@ class OCRService:
             with BytesIO(content) as bio:
                 with Image.open(bio) as opened:
                     pil_img = opened.convert("L")
-                    if pil_img.width > 1200 or pil_img.height > 1200:
-                        pil_img.thumbnail((1200, 1200))
+                    if pil_img.width > 960 or pil_img.height > 960:
+                        pil_img.thumbnail((960, 960))
                     img_np = np.array(pil_img)
 
-            ocr_res, _ = engine(img_np)
+            ocr_res, _ = OCRService._invoke_rapidocr(engine, img_np)
             if ocr_res:
                 lines = [str(item[1]).strip() for item in ocr_res if item and len(item) > 1 and item[1]]
                 results.append({
